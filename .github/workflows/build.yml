@@ -36,6 +36,8 @@ jobs:
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      MESA: 26.3.3
+      MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -53,12 +55,31 @@ jobs:
         run: |
           Start-Process -Wait "out\Chladni-$env:VERSION-Setup.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if (-not (Test-Path "$env:CommonProgramFiles\VST3\Chladni.vst3")) { Write-Error 'No VST3'; exit 1 }
-          $app = Start-Process -PassThru "$env:ProgramFiles\Chladni\Chladni.exe"
-          Start-Sleep 10
-          $app.Refresh()
-          if ($app.HasExited) { Write-Error "Chladni closed by itself ($($app.ExitCode))"; exit 1 }
-          "Window: $($app.MainWindowTitle)"
-          Stop-Process $app
+          # Once as this machine is, with no graphics driver, and once drawing with Mesa's software one.
+          curl.exe -fsSL --retry 5 -o mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA/mesa3d-$env:MESA-release-msvc.7z"
+          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash -ne $env:MESA_SHA256) { Write-Error 'Wrong Mesa download'; exit 1 }
+          7z x mesa.7z -omesa x64 -y | Out-Null
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          foreach ($driver in 'none', 'Mesa') {
+            if ($driver -eq 'Mesa') { Copy-Item mesa\x64\*.dll "$env:ProgramFiles\Chladni" }
+            $app = Start-Process -PassThru "$env:ProgramFiles\Chladni\Chladni.exe"
+            Start-Sleep 10
+            $app.Refresh()
+            if ($app.HasExited) { Write-Error "Driver ${driver}: Chladni closed by itself ($($app.ExitCode))"; exit 1 }
+            "Driver ${driver}: window '$($app.MainWindowTitle)', OpenGL from $(($app.Modules | Where-Object ModuleName -eq 'opengl32.dll').FileName)"
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $image = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+            $image.Save("$PWD\window-$driver.png")
+            Stop-Process $app -PassThru | Wait-Process
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-output
+          path: window-*.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: Chladni-Windows

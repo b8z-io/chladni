@@ -31,11 +31,14 @@ void Renderer::clear (Target& t) { glBindFramebuffer (GL_FRAMEBUFFER, t.fbo); gl
 void Renderer::freeTargets() { for (auto* t : { &cur, &from, &spare, &out }) { if (t->fbo) glDeleteFramebuffers (1, &t->fbo); if (t->tex) glDeleteTextures (1, &t->tex); *t = {}; } }
 void Renderer::resize (int nw, int nh) { nw = juce::jlimit (16, 7680, nw); nh = juce::jlimit (16, 4320, nh); if (nw == w && nh == h) return; freeTargets(); w = nw; h = nh; target (cur, true); target (from, true); target (spare, true); target (out, false); mix = 1; }
 void Renderer::newOpenGLContextCreated() {
+    // Without a graphics driver (Remote Desktop, some virtual machines) Windows hands over OpenGL 1.1, where most calls below do not exist.
+    auto* gv = reinterpret_cast<const char*> (glGetString (GL_VERSION)); const juce::String v (gv != nullptr ? gv : "none"); usable = v.getDoubleValue() >= 3.2 && glGenVertexArrays != nullptr && glBindFragDataLocation != nullptr && glBlitFramebuffer != nullptr;
+    if (! usable) { const juce::ScopedLock l (lock); error = "Chladni needs OpenGL 3.2, and this computer offers " + v + ". Check the graphics driver."; return; }
     int n = 0; auto* d = BinaryData::getNamedResource ("gfx_js", n); auto js = juce::String::fromUTF8 (d, n); vert = jsConst (js, "VERT"); head = jsConst (js, "HEAD"); tail = jsConst (js, "TAIL"); post = jsConst (js, "POST");
     glGenVertexArrays (1, &vao); glBindVertexArray (vao); specT = dataTex (1); waveT = dataTex (1); histT = dataTex (HIST); imgT = texture (GL_CLAMP_TO_EDGE); const GLuint z = 0; glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &z);
     juce::String e; postP = compile (head + post, e); w = h = 0; loaded = -1; scene = {}; mix = 1; last = 0; const juce::ScopedLock l (lock); if (e.isNotEmpty()) error = e; imageDirty = image.isValid();
 }
-void Renderer::openGLContextClosing() { spout.release(); freeTargets(); for (auto* t : { &specT, &waveT, &histT, &imgT }) { glDeleteTextures (1, t); *t = 0; } glDeleteProgram (scene.id); glDeleteProgram (postP.id); glDeleteVertexArrays (1, &vao); scene = {}; postP = {}; }
+void Renderer::openGLContextClosing() { if (! usable) return; spout.release(); freeTargets(); for (auto* t : { &specT, &waveT, &histT, &imgT }) { glDeleteTextures (1, t); *t = 0; } glDeleteProgram (scene.id); glDeleteProgram (postP.id); glDeleteVertexArrays (1, &vao); scene = {}; postP = {}; }
 void Renderer::pass (const Prog& p, unsigned fbo, const std::map<juce::String, float>& f, std::initializer_list<std::pair<const char*, unsigned>> tex) {
     glUseProgram (p.id); glBindFramebuffer (GL_FRAMEBUFFER, fbo); glViewport (0, 0, w, h);
     for (auto& [k, x] : f) if (auto i = p.u.find (k); i != p.u.end()) glUniform1f (i->second, x);
@@ -44,6 +47,7 @@ void Renderer::pass (const Prog& p, unsigned fbo, const std::map<juce::String, f
     glActiveTexture (GL_TEXTURE0); glDrawArrays (GL_TRIANGLES, 0, 3);
 }
 void Renderer::renderOpenGL() {
+    if (! usable) { glClearColor (0, 0, 0, 1); glClear (GL_COLOR_BUFFER_BIT); return; }
     const auto now = juce::Time::getMillisecondCounterHiRes(); const float dt = last > 0 ? juce::jlimit (.001f, .1f, (float) (now - last) / 1000.f) : .016f; last = now; const auto v = look();
     GLint screen = 0; glGetIntegerv (GL_FRAMEBUFFER_BINDING, &screen); const auto sc = (float) ctx.getRenderingScale(); const int sw = juce::roundToInt (width * sc), sh = juce::roundToInt (height * sc);
     glDisable (GL_BLEND); glDisable (GL_DEPTH_TEST); glDisable (GL_SCISSOR_TEST); glBindVertexArray (vao); glPixelStorei (GL_UNPACK_ALIGNMENT, 4);

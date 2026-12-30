@@ -20,5 +20,5 @@ private:
     void pass (const Prog&, unsigned fbo, const std::map<juce::String, float>&, std::initializer_list<std::pair<const char*, unsigned>>);
     juce::OpenGLContext& ctx; const AudioRing& ring; const std::vector<SceneSource>& scenes; std::function<Look()> look;
     juce::String vert, head, tail, post, error; juce::CriticalSection lock; juce::Image image; bool imageDirty = false; std::atomic<int> hits { 0 };
-    Analyser an; Prog scene, postP; Target cur, from, spare, out; unsigned vao = 0, specT = 0, waveT = 0, histT = 0, imgT = 0; int row = 0, w = 0, h = 0, loaded = -1; float time = 0, en = 0, mix = 1, aspect = 1, has = 0, black = 0; double last = 0; SpoutOut spout;
+    Analyser an; Prog scene, postP; Target cur, from, spare, out; unsigned vao = 0, specT = 0, waveT = 0, histT = 0, imgT = 0; int row = 0, w = 0, h = 0, loaded = -1; float time = 0, en = 0, mix = 1, aspect = 1, has = 0, black = 0; double last = 0; SpoutOut spout; bool usable = false;
 };
