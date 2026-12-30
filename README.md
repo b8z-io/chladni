@@ -2,6 +2,28 @@
 
 Self-hosted, audio-reactive visuals in the browser. Static files behind nginx: no backend, no build step, no outside requests. Audio is analysed in the browser and never uploaded. The name is a placeholder.
 
+![Chladni in the browser: the Caverns scene with the control panel open](docs/images/web-app.jpg)
+
+Nine of the 34 scenes:
+
+<table>
+<tr>
+<td width="33%"><img src="docs/images/scene-horizon.jpg" alt="The Horizon scene"><br>Horizon</td>
+<td width="33%"><img src="docs/images/scene-aurora.jpg" alt="The Aurora scene"><br>Aurora</td>
+<td width="33%"><img src="docs/images/scene-city.jpg" alt="The City scene"><br>City</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/images/scene-bulb.jpg" alt="The Bulb scene"><br>Bulb</td>
+<td width="33%"><img src="docs/images/scene-growth.jpg" alt="The Growth scene"><br>Growth</td>
+<td width="33%"><img src="docs/images/scene-halo.jpg" alt="The Halo scene"><br>Halo</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/images/scene-tunnel.jpg" alt="The Tunnel scene"><br>Tunnel</td>
+<td width="33%"><img src="docs/images/scene-stars.jpg" alt="The Stars scene"><br>Stars</td>
+<td width="33%"><img src="docs/images/scene-clouds.jpg" alt="The Clouds scene"><br>Clouds</td>
+</tr>
+</table>
+
 ## Run it
 
 ```sh
@@ -32,6 +54,8 @@ Change any of them under **LPD8 knobs and pads**. Keep the LPD8's pads in note m
 
 ## Timeline
 
+![The timeline, with scene cues and four automation lanes](docs/images/timeline.jpg)
+
 Press T. Lanes follow the track when a file is playing and loop otherwise. **Record moves** writes slider and knob movements as you make them. Scene cues switch scene at a set time.
 
 ## Presets
@@ -49,6 +73,8 @@ Saved in the browser. Export one and put the JSON in `web/presets` to share it w
 Press **Camera** and your picture becomes the image layer; **Image chrome** turns it into liquid metal. It needs HTTPS or localhost, and nothing leaves the browser.
 
 ## 3D models
+
+![A 3D knot in the chrome style](docs/images/3d-model.jpg)
 
 GLB, GLTF, FBX, OBJ, STL and PLY, as chrome, shards, hologram, dust or the original materials. The model becomes the image layer, so it works in every Image scene.
 
@@ -78,6 +104,8 @@ vec3 scene(vec2 uv, vec2 p) {          // uv 0..1, p centred with height -1..1
 Available: `uTime uDt uEnergy uBass uMid uHigh uLevel uBeat uBeats uRes uPrev uHasImage`, and `spec(x)`, `wave(x)`, `hist(x, age)`, `image(p)`, `pal(t)`, `rot(a)`, `hash(p)`, `noise(p)`, `fbm(p)`.
 
 ## Desktop app and plugin
+
+![The desktop app showing the Bulb scene](docs/images/desktop-app.jpg)
 
 `native/` builds a standalone app and a VST3 (plus an AU on Mac) that use the same scene files. On Windows it sends Spout. GitHub builds Windows, macOS, Arch and Debian (Intel/AMD and ARM) whenever they change; download them from the run's **Chladni-all** artifact. For a release, run `bin/version 2.5.0`, commit, then push the tag `v2.5.0`: that puts every package on a draft release for you to publish. Builds are unsigned, so Windows and macOS will warn.
 
