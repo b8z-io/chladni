@@ -47,6 +47,7 @@ if(UNIX AND NOT APPLE)
   install(DIRECTORY $<TARGET_PROPERTY:Chladni_VST3,JUCE_PLUGIN_ARTEFACT_FILE> DESTINATION lib/vst3 USE_SOURCE_PERMISSIONS COMPONENT chladni)
   install(FILES ../pkgbuild/chladni.desktop DESTINATION share/applications COMPONENT chladni)
   install(FILES ../pkgbuild/chladni.svg DESTINATION share/icons/hicolor/scalable/apps COMPONENT chladni)
+  install(FILES ../LICENSE DESTINATION share/doc/chladni RENAME copyright COMPONENT chladni)
   # Only Chladni: JUCE has install rules of its own.
   set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};Chladni;chladni;/")
   set(CPACK_PACKAGE_NAME chladni)

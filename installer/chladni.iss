@@ -15,6 +15,7 @@ MinVersion=10.0.17763
 OutputDir=..\out
 OutputBaseFilename=Chladni-{#AppVersion}-Setup
 UninstallDisplayIcon={app}\Chladni.exe
+LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

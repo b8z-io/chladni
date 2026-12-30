@@ -89,4 +89,6 @@ Available: `uTime uDt uEnergy uBass uMid uHigh uLevel uBeat uBeats uRes uPrev uH
 
 ## Licences
 
-`web/model.js` bundles three.js (MIT); `web/vendor/draco` is Google Draco (Apache 2.0). The plugin uses JUCE, which is AGPLv3 unless you hold a JUCE licence, so a plugin you distribute must be AGPLv3 too. Spout is BSD.
+Chladni is free software under the [GNU AGPL v3](LICENSE). It includes work by others:
+
+`web/model.js` bundles three.js (MIT); `web/vendor/draco` is Google Draco (Apache 2.0). The plugin uses JUCE under the AGPLv3. Spout is BSD.
