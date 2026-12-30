@@ -1,0 +1,82 @@
+# Chladni
+
+Self-hosted, audio-reactive visuals in the browser. Static files behind nginx: no backend, no build step, no outside requests. Audio is analysed in the browser and never uploaded. The name is a placeholder.
+
+## Run it
+
+```sh
+cp .env.example .env    # set HOST, ENTRYPOINT and CERTRESOLVER to match Traefik
+docker compose up -d
+```
+
+After updating the files, run `docker compose up -d --force-recreate`. Add the hostname to Unbound. Use HTTPS (or localhost): browsers block mic and tab capture on plain HTTP.
+
+## Sound
+
+- **File**: anything the browser can play. You can also drop a file on the page.
+- **Mic**: any input, including an audio interface or a loopback device (BlackHole, VB-Cable, a PipeWire monitor).
+- **Tab**: desktop Chrome or Edge. Tick "Also share tab audio".
+
+## Akai LPD8 and other MIDI controllers
+
+Press **Connect MIDI** in the Control section. An LPD8 is recognised by name. If a knob does nothing, press **Set up LPD8**, turn each knob, then hit each pad.
+
+| | Default |
+|---|---|
+| K1, K2 | First and second slider of whichever scene is showing |
+| K3 to K8 | Colour, Speed, Symmetry, Beat zoom, Beat flash, Brightness |
+| Pads 1 to 4 | Previous scene, Next scene, Beat hit, Blackout while held |
+| Pads 5 to 8 | Presets 1 to 4, in alphabetical order |
+
+Change any of them under **LPD8 knobs and pads**. Keep the LPD8's pads in note mode. Momentary and toggle pads both work; toggle is detected after the first slow pair of presses. Beat hit is a kick you play by hand: it zooms and flashes the picture. **Pick-up** stops a value jumping when a preset has moved it: turn the knob to where the value is and it takes over. For other controllers use **MIDI learn**. Close other apps using the controller on Windows, because many drivers allow only one at a time.
+
+## Timeline
+
+Press T. Lanes follow the track when a file is playing and loop otherwise. **Record moves** writes slider and knob movements as you make them. Scene cues switch scene at a set time.
+
+## Presets
+
+Saved in the browser. Export one and put the JSON in `web/presets` to share it with every device. `?preset=name` opens it.
+
+## 3D models
+
+GLB, GLTF, FBX, OBJ, STL and PLY, as chrome, shards, hologram, dust or the original materials. The model becomes the image layer, so it works in every Image scene.
+
+## Link options
+
+`?source=mic&ui=0&scene=tunnel&cycle=30`
+
+`source` is `mic` or `demo`. `media=name.mp4` opens a file from the media folder. Any Look setting works too: `gain release speed hue spread bright sym punch flash cycle scale`. A normal browser needs one click before it allows sound; an OBS browser source or a kiosk with autoplay allowed does not.
+
+## Shadertoy shaders
+
+Press **Add shader** under Scene and paste the Image tab. It is kept in that browser; **Download** it and put the file in `web/scenes` to have it everywhere. Any `.frag` with a `mainImage()` works there. Sound, noise, your image and the previous frame can go on any channel. Buffer tabs, cubemaps, 3D textures and the mouse are not supported, and the plugin does not run Shadertoy code.
+
+Each shader belongs to its author, so check the licence in its code before you publish or sell anything using it.
+
+## Add a scene
+
+Drop a `.frag` file in `web/scenes` and refresh. Press R to reload it as you edit; shader errors appear on screen.
+
+```glsl
+// @param size 0.1 1 0.5 Size          <- name min max default label, becomes a slider
+vec3 scene(vec2 uv, vec2 p) {          // uv 0..1, p centred with height -1..1
+  return pal(p.x) * smoothstep(size + uBass * .3, 0., length(p));
+}
+```
+
+Available: `uTime uDt uEnergy uBass uMid uHigh uLevel uBeat uBeats uRes uPrev uHasImage`, and `spec(x)`, `wave(x)`, `hist(x, age)`, `image(p)`, `pal(t)`, `rot(a)`, `hash(p)`, `noise(p)`, `fbm(p)`.
+
+## Desktop app and plugin
+
+`native/` builds a standalone app and a VST3 (plus an AU on Mac) that use the same scene files. On Windows it sends Spout. Push the repo to GitHub and the **plugin** workflow builds all three platforms; download them from the run's Artifacts. Builds are unsigned, so Windows and macOS will warn.
+
+- Put it on any track or the master. Audio passes through unchanged. It draws and sends Spout only while its window is open.
+- Scene, look and four scene sliders are host parameters, so use your DAW's own automation.
+- LPD8 factory-style layouts work directly: notes 36 to 43, with knobs on CC 1 to 8 or 70 to 77. Pads 5 to 8 pick a random scene.
+- Extra scenes go in `Documents/Chladni/scenes`.
+- It takes still images. Video, 3D models and the timeline are in the web app only. There is no Syphon.
+
+## Licences
+
+`web/model.js` bundles three.js (MIT); `web/vendor/draco` is Google Draco (Apache 2.0). The plugin uses JUCE, which is AGPLv3 unless you hold a JUCE licence, so a plugin you distribute must be AGPLv3 too. Spout is BSD.
