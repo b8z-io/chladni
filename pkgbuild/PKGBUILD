@@ -1,0 +1,23 @@
+# Maintainer: b8z-io
+pkgname=chladni
+pkgver=2.4.0
+pkgrel=1
+pkgdesc="Audio-reactive visualiser, as a desktop app and a VST3 plugin"
+arch=('aarch64' 'x86_64')
+url="https://github.com/b8z-io/chladni"
+license=('custom')
+depends=('alsa-lib' 'freetype2' 'fontconfig' 'libx11' 'libxext' 'libxinerama' 'libxrandr' 'libxcursor' 'libglvnd')
+makedepends=('base-devel' 'git' 'cmake' 'ninja')
+options=('!lto' '!debug') # JUCE sets its own
+source=()
+sha256sums=()
+
+build() {
+    cd "$startdir/.."
+    cmake -S native -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build-pkg
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$startdir/../build-pkg" --component chladni
+}

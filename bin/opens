@@ -1,0 +1,8 @@
+#!/bin/sh
+# Opens the installed app on a virtual screen: it must still be running after ten seconds.
+set -eu
+test -d /usr/lib/vst3/Chladni.vst3
+status=0
+xvfb-run -a -s "-screen 0 1280x800x24" timeout 10 chladni >/tmp/log 2>&1 || status=$?
+cat /tmp/log
+[ "$status" = 124 ] || { echo "Chladni closed by itself ($status)" >&2; exit 1; }

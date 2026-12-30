@@ -3,3 +3,8 @@ node_modules
 build
 media/*
 !media/.gitkeep
+build-pkg
+out
+pkgbuild/pkg
+pkgbuild/src
+pkgbuild/*.pkg.tar.*

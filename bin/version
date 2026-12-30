@@ -1,0 +1,21 @@
+#!/bin/sh
+# The version is written in three places. `bin/version` checks that they agree
+# and prints it; `bin/version 1.2.3` sets it everywhere.
+set -eu
+
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+native() { sed -n 's/^project(Chladni VERSION \([0-9.]*\).*/\1/p' native/CMakeLists.txt; }
+arch() { sed -n 's/^pkgver=//p' pkgbuild/PKGBUILD; }
+web() { sed -n 's/.*<span>Version \([0-9.]*\)<.*/\1/p' web/index.html; }
+
+if [ $# -gt 0 ]; then
+    case "$1" in *[!0-9.]* | "") echo "not a version: $1" >&2; exit 2 ;; esac
+    sed -i "s/^project(Chladni VERSION [0-9.]*/project(Chladni VERSION $1/" native/CMakeLists.txt
+    sed -i "s/^pkgver=.*/pkgver=$1/; s/^pkgrel=.*/pkgrel=1/" pkgbuild/PKGBUILD
+    sed -i "s/<span>Version [0-9.]*</<span>Version $1</" web/index.html
+fi
+if [ "$(native)" != "$(arch)" ] || [ "$(native)" != "$(web)" ]; then
+    echo "versions differ: native $(native), Arch $(arch), web $(web)" >&2
+    exit 1
+fi
+native

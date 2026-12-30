@@ -79,7 +79,7 @@ Available: `uTime uDt uEnergy uBass uMid uHigh uLevel uBeat uBeats uRes uPrev uH
 
 ## Desktop app and plugin
 
-`native/` builds a standalone app and a VST3 (plus an AU on Mac) that use the same scene files. On Windows it sends Spout. Push the repo to GitHub and the **plugin** workflow builds all three platforms; download them from the run's Artifacts. Builds are unsigned, so Windows and macOS will warn.
+`native/` builds a standalone app and a VST3 (plus an AU on Mac) that use the same scene files. On Windows it sends Spout. GitHub builds Windows, macOS, Arch and Debian (Intel/AMD and ARM) whenever they change; download them from the run's **Chladni-all** artifact. For a release, run `bin/version 2.5.0`, commit, then push the tag `v2.5.0`: that puts every package on a draft release for you to publish. Builds are unsigned, so Windows and macOS will warn.
 
 - Put it on any track or the master. Audio passes through unchanged. It draws and sends Spout only while its window is open.
 - Scene, look and four scene sliders are host parameters, so use your DAW's own automation.

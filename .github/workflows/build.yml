@@ -1,0 +1,226 @@
+name: Build
+
+# Every system from the same source at the same version, or none of them.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths: ['native/**', 'web/scenes/**', 'web/gfx.js', 'pkgbuild/**', 'installer/**', 'bin/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: |
+          version="$(./bin/version)"
+          case "$GITHUB_REF" in
+            refs/tags/*) [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but this is $version"; exit 1; } ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S native -B build
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --config Release --parallel 4
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Package
+        run: |
+          iscc /Qp "/DAppVersion=$env:VERSION" installer\chladni.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install it and open it
+        timeout-minutes: 4
+        run: |
+          Start-Process -Wait "out\Chladni-$env:VERSION-Setup.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if (-not (Test-Path "$env:CommonProgramFiles\VST3\Chladni.vst3")) { Write-Error 'No VST3'; exit 1 }
+          $app = Start-Process -PassThru "$env:ProgramFiles\Chladni\Chladni.exe"
+          Start-Sleep 10
+          $app.Refresh()
+          if ($app.HasExited) { Write-Error "Chladni closed by itself ($($app.ExitCode))"; exit 1 }
+          "Window: $($app.MainWindowTitle)"
+          Stop-Process $app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Chladni-Windows
+          path: out
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S native -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build --config Release --parallel 3
+      - name: Package
+        run: |
+          mkdir -p out stage
+          cp -R build/Chladni_artefacts/Release/{Standalone/Chladni.app,VST3/Chladni.vst3,AU/Chladni.component} stage/
+          lipo stage/Chladni.app/Contents/MacOS/Chladni -verify_arch arm64 x86_64
+          ditto -c -k stage "out/Chladni-$VERSION-macOS.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Chladni-macOS
+          path: out
+
+  arch:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86_64, runner: ubuntu-24.04 }
+          - { name: aarch64, runner: ubuntu-24.04-arm }
+    name: arch ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # Arch for ARM, which Omarchy runs on Apple hardware, has no image of its own.
+      - name: Get Arch
+        run: |
+          if [ "${{ matrix.name }}" = aarch64 ]; then
+            curl -fsSL --retry 5 --retry-all-errors http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz -o /tmp/arch.tar.gz
+            curl -fsSL --retry 5 --retry-all-errors http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.sig -o /tmp/arch.tar.gz.sig
+            gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 68B3537F39A313B3E574D06777193F152BDBE6A6
+            gpg --batch --verify /tmp/arch.tar.gz.sig /tmp/arch.tar.gz
+            gunzip -c /tmp/arch.tar.gz | docker import - arch >/dev/null
+          else
+            docker pull -q archlinux:latest
+            docker tag archlinux:latest arch
+          fi
+          docker run --name setup arch sh -euc '
+            if [ "$(uname -m)" = aarch64 ]; then pacman-key --init; pacman-key --populate archlinuxarm; fi
+            # Its sandbox needs more than a container may do.
+            sed -i "s/^#*DisableSandbox.*//; s/^\[options\]/[options]\nDisableSandbox/" /etc/pacman.conf
+            pacman -Syu --noconfirm --needed base-devel git cmake ninja pkgconf alsa-lib freetype2 fontconfig libx11 libxext libxinerama libxrandr libxcursor libglvnd mesa xorg-server-xvfb xorg-xauth ttf-dejavu
+            useradd -m builder'
+          docker commit setup ready >/dev/null
+      - name: Package
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" ready sh -euc '
+            cp -r /src /tmp/chladni
+            chown -R builder /tmp/chladni
+            su builder -c "cd /tmp/chladni/pkgbuild && makepkg --noconfirm"
+            cp /tmp/chladni/pkgbuild/chladni-[0-9]*.pkg.tar.* /out/'
+          ls -l out
+      - name: Install it and open it
+        run: |
+          docker run --rm -v "$PWD/out:/pkg:ro" -v "$PWD/bin:/tools:ro" ready sh -euc '
+            pacman -U --noconfirm /pkg/chladni-*.pkg.tar.*
+            /tools/opens'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Chladni-Arch-${{ matrix.name }}
+          path: out
+
+  debian:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: amd64, runner: ubuntu-24.04, tests: 'ON' }
+          - { name: arm64, runner: ubuntu-24.04-arm, tests: 'OFF' }
+    name: debian ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build on Debian 13
+        run: |
+          docker run --name build -v "$PWD:/src" -w /src -e DEBIAN_FRONTEND=noninteractive debian:trixie sh -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends build-essential ca-certificates git cmake ninja-build pkgconf file libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libgl-dev libgl1 libgl1-mesa-dri xvfb xauth fonts-dejavu-core >/dev/null
+            cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCHLADNI_TESTS=${{ matrix.tests }}
+            cmake --build build
+            (cd build && cpack -G DEB)
+            mkdir -p out && mv build/chladni_*.deb out/ && ls -l out && chmod -R a+rX out'
+          docker commit build built >/dev/null
+      - name: Draw every scene in the real plugin window
+        if: matrix.tests == 'ON'
+        timeout-minutes: 10
+        run: |
+          docker run --rm -v "$PWD:/src" -w /tmp built sh -euc '
+            xvfb-run -a -s "-screen 0 1280x800x24" "$(find /src/build/ChladniTest_artefacts -name ChladniTest -type f)" | tee /tmp/log
+            grep -q "failures 0" /tmp/log'
+      - name: Install it and open it
+        run: |
+          for system in debian:trixie ubuntu:26.04; do
+            echo "::group::$system"
+            docker run --rm -v "$PWD/out:/deb:ro" -v "$PWD/bin:/tools:ro" -e DEBIAN_FRONTEND=noninteractive "$system" sh -euc '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends /deb/chladni_*.deb xvfb xauth libgl1-mesa-dri >/dev/null
+              /tools/opens'
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Chladni-Debian-${{ matrix.name }}
+          path: out
+
+  together:
+    needs: [version, windows, macos, arch, debian]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Chladni-*
+          merge-multiple: true
+          path: all
+      - name: All there, all the same version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd all
+          ls -l
+          for file in "Chladni-$VERSION-Setup.exe" "Chladni-$VERSION-macOS.zip" "chladni_${VERSION}_amd64.deb" "chladni_${VERSION}_arm64.deb" \
+                      "chladni-$VERSION-1-x86_64.pkg.tar."* "chladni-$VERSION-1-aarch64.pkg.tar."*; do
+            [ -s "$file" ] || { echo "::error::Missing: $file"; exit 1; }
+          done
+          sha256sum * > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Chladni-all
+          path: all
+
+  # Only drafted: publishing it stays a decision.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, together]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Chladni-all
+          path: all
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" all/* --repo "$GITHUB_REPOSITORY" --draft --title "Chladni ${GITHUB_REF_NAME#v}" --generate-notes

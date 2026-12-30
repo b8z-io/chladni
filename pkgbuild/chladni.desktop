@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Chladni
+Comment=Audio-reactive visuals
+Exec=chladni
+Icon=chladni
+Categories=AudioVideo;Audio;
