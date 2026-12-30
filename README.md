@@ -38,6 +38,16 @@ Press T. Lanes follow the track when a file is playing and loop otherwise. **Rec
 
 Saved in the browser. Export one and put the JSON in `web/presets` to share it with every device. `?preset=name` opens it.
 
+## Colour, layers and movement
+
+**Palette** swaps the colour wheel for five colours; edit the swatches or take them from your image. **Second scene** draws another scene with the current one: added light, on top, behind, or only inside its shapes. **Glow** and **Trails** are in Look. The **∿** button beside a slider makes it follow bass, middle, treble, loudness or the beat. All of this is saved in presets, and older presets still load.
+
+**Shuffle** (X) picks a new scene and palette. **Undo** (U or Ctrl+Z) steps back through changes made in the panel. **Save still** (S) saves a PNG, and **Frame shape** sets 16:9, 9:16, 1:1 or 4:5 for stills, recordings and the second window.
+
+## Camera
+
+Press **Camera** and your picture becomes the image layer; **Image chrome** turns it into liquid metal. It needs HTTPS or localhost, and nothing leaves the browser.
+
 ## 3D models
 
 GLB, GLTF, FBX, OBJ, STL and PLY, as chrome, shards, hologram, dust or the original materials. The model becomes the image layer, so it works in every Image scene.
@@ -46,7 +56,7 @@ GLB, GLTF, FBX, OBJ, STL and PLY, as chrome, shards, hologram, dust or the origi
 
 `?source=mic&ui=0&scene=tunnel&cycle=30`
 
-`source` is `mic` or `demo`. `media=name.mp4` opens a file from the media folder. Any Look setting works too: `gain release speed hue spread bright sym punch flash cycle scale`. A normal browser needs one click before it allows sound; an OBS browser source or a kiosk with autoplay allowed does not.
+`source` is `mic` or `demo`. `media=name.mp4` opens a file from the media folder. Any Look setting works too: `gain release speed hue spread bright sym punch flash glow trails lop cycle scale`. So do `palette=lagoon`, `layer=smoke` and `frame=9:16`. A normal browser needs one click before it allows sound; an OBS browser source or a kiosk with autoplay allowed does not.
 
 ## Shadertoy shaders
 
@@ -75,7 +85,7 @@ Available: `uTime uDt uEnergy uBass uMid uHigh uLevel uBeat uBeats uRes uPrev uH
 - Scene, look and four scene sliders are host parameters, so use your DAW's own automation.
 - LPD8 factory-style layouts work directly: notes 36 to 43, with knobs on CC 1 to 8 or 70 to 77. Pads 5 to 8 pick a random scene.
 - Extra scenes go in `Documents/Chladni/scenes`.
-- It takes still images. Video, 3D models and the timeline are in the web app only. There is no Syphon.
+- It takes still images. Video, 3D models and the timeline are in the web app only. There is no Syphon. Palettes, the second scene, glow, trails, sliders that follow the music and the camera are web only too.
 
 ## Licences
 
