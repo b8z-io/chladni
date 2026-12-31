@@ -1,4 +1,5 @@
 import { N } from './audio.js';
+import { EFFECTS, OUT, code } from './effects.js';
 const HIST = 256;
 const VERT = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`;
@@ -94,7 +95,7 @@ export class Gfx {
     this.img = this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4));
     this.toyT = this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.texImage2D(g.TEXTURE_2D, 0, g.R8, N, 2, 0, g.RED, g.UNSIGNED_BYTE, new Uint8Array(N * 2));
     this.noiseT = this.tex(g.LINEAR, g.REPEAT); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT); const nz = new Uint8Array(262144); for (let o = 0; o < nz.length; o += 65536) crypto.getRandomValues(nz.subarray(o, o + 65536)); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 256, 256, 0, g.RGBA, g.UNSIGNED_BYTE, nz);
-    this.aspect = 1; this.has = 0; this.mix = 1; this.black = 0; this.hitv = 0; this.jobs = new Map(); this.post = this.compile(HEAD + POST); [this.comp, this.blur, this.final] = [COMP, BLUR, FINAL].map(s => this.compile(HEAD + s)); this.palette = null; this.layer = null; this.mirror = 0; this.resize(2, 2);
+    this.aspect = 1; this.has = 0; this.mix = 1; this.black = 0; this.hitv = 0; this.jobs = new Map(); this.post = this.compile(HEAD + POST); [this.comp, this.blur, this.final] = [COMP, BLUR, FINAL].map(s => this.compile(HEAD + s)); this.palette = null; this.chain = [null, null, null]; this.chainT = null; this.layer = null; this.mirror = 0; this.resize(2, 2);
   }
   tex(f, w) { const g = this.g, t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); for (const [k, v] of [[g.TEXTURE_MIN_FILTER, f], [g.TEXTURE_MAG_FILTER, f], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, w]]) g.texParameteri(g.TEXTURE_2D, k, v); return t; }
   data(w, h) { const g = this.g, t = this.tex(g.LINEAR, h > 1 ? g.REPEAT : g.CLAMP_TO_EDGE); g.texImage2D(g.TEXTURE_2D, 0, g.R16F, w, h, 0, g.RED, g.FLOAT, new Float32Array(w * h)); return t; }
@@ -127,6 +128,11 @@ export class Gfx {
     if (!src) { this.free(this.layer?.a, this.layer?.b); this.layer = null; return; }
     const scene = this.finish(this.job(src, params)); if (!this.layer) this.layer = this.layerTargets(); else this.clear(this.layer.a); Object.assign(this.layer, { scene, channels: channels || CHANNELS, params: Object.fromEntries((params || []).map(p => [p.id, p.def])) });
   }
+  // Finishing effects, run in order on the finished picture. p holds the slider values and is read every frame.
+  setEffect(i, id, p) {
+    const prog = id ? this.finish(this.fxJobs?.[id] || ((this.fxJobs ??= {})[id] = this.begin(HEAD + code(id)))) : null; this.free(this.chain[i]?.a, this.chain[i]?.b); this.chain[i] = id ? { id, p, prog, a: null, b: null } : null;
+    if (id) this.out ??= this.compile(HEAD + OUT); if (!this.chain.some(Boolean)) { this.free(...(this.chainT || [])); this.chainT = null; }
+  }
   layerTargets() { const w = Math.max(2, this.w >> 1), h = Math.max(2, this.h >> 1), o = { a: this.target(w, h), b: this.target(w, h) }; this.clear(o.a); return o; }
   free(...l) { for (const x of l) if (x) { this.g.deleteTexture(x.t); this.g.deleteFramebuffer(x.f); } }
   target(w = this.w, h = this.h) { const g = this.g, t = this.tex(g.LINEAR, g.CLAMP_TO_EDGE), f = g.createFramebuffer();
@@ -135,7 +141,7 @@ export class Gfx {
   clear(x) { const g = this.g; g.bindFramebuffer(g.FRAMEBUFFER, x.f); g.clearColor(0, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); }
   resize(w, h) {
     w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h)); if (w == this.w && h == this.h) return;
-    this.free(this.cur, this.from, this.spare, ...(this.fx || []), this.layer?.a, this.layer?.b); this.fx = null;
+    this.free(this.cur, this.from, this.spare, ...(this.fx || []), this.layer?.a, this.layer?.b, ...(this.chainT || []), ...this.chain.flatMap(c => c ? [c.a, c.b] : [])); this.fx = this.chainT = null; for (const c of this.chain) if (c) c.a = c.b = null;
     this.w = this.canvas.width = w; this.h = this.canvas.height = h; this.cur = this.target(); this.from = this.target(); this.spare = this.target(); this.mix = 1; if (this.layer) Object.assign(this.layer, this.layerTargets());
   }
   setImage(el) { this.media = el; this.has = el ? 1 : 0; this.dirty = !!el; if (el) this.aspect = (el.videoWidth || el.naturalWidth || el.width) / (el.videoHeight || el.naturalHeight || el.height) || 1; }
@@ -156,16 +162,28 @@ export class Gfx {
     const channel = (names, scene, prev, w, h) => { const CT = { audio: [this.toyT, N, 2], noise: [this.noiseT, 256, 256], image: [this.img, this.media?.videoWidth || this.media?.naturalWidth || this.media?.width || 1, this.media?.videoHeight || this.media?.naturalHeight || this.media?.height || 1], previous: [prev, w, h] }, ch = names.map(c => CT[c] || CT.noise);
     g.useProgram(scene.p); if (scene.u['uCR[0]']) g.uniform3fv(scene.u['uCR[0]'], ch.flatMap(c => [c[1], c[2], 1])); if (scene.u.uDate) { const d = new Date(); g.uniform4f(scene.u.uDate, d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()); }
     return { uC0: ch[0][0], uC1: ch[1][0], uC2: ch[2][0], uC3: ch[3][0], uSpec: this.specT, uWave: this.waveT, uHist: this.histT, uPrev: prev, uImage: this.img }; };
+    // With effects on, the picture goes to a texture first and blackout waits until the end.
+    const chain = this.chain.filter(c => c && c.p.amt > 0); if (chain.length) this.chainT ??= [this.target(), this.target()];
+    const base = chain.length ? this.chainT[0].f : null, bright = chain.length ? { uBright: v.bright } : {};
+    const effects = () => {
+      if (!chain.length) return; let [now, spare] = this.chainT;
+      for (const c of chain) {
+        const own = EFFECTS[c.id].history, fresh = own && !c.a; if (fresh) { c.a = this.target(); c.b = this.target(); this.clear(c.a); }
+        const { amt, ...p } = c.p, to = own ? c.b : spare; pass(c.prog, to.f, { uA: now.t, uOwn: own ? c.a.t : now.t }, { ...p, uStrength: amt, uFresh: fresh ? 1 : 0 });
+        if (own) [c.a, c.b] = [c.b, c.a]; else spare = now === this.chainT[0] || now === this.chainT[1] ? now : this.chainT.find(x => x !== to); now = to;
+      }
+      pass(this.out, null, { uA: now.t }, { uBlack: this.black });
+    };
     const L = this.layer, on = L && v.lop > 0;
     if (!this.frozen) {
       pass(this.scene, this.spare.f, channel(this.channels, this.scene, this.cur.t, this.w, this.h), params); [this.cur, this.spare] = [this.spare, this.cur];
       if (on) { pass(L.scene, L.b.f, channel(L.channels, L.scene, L.a.t, L.a.w, L.a.h), L.params, L.a.w, L.a.h); [L.a, L.b] = [L.b, L.a]; }
     }
-    if (!on && !(v.trails > 0) && !(v.glow > 0)) { this.free(...(this.fx || [])); this.fx = null; return pass(this.post, null, { uA: this.cur.t, uB: this.from.t }, {}); }
+    if (!on && !(v.trails > 0) && !(v.glow > 0)) { this.free(...(this.fx || [])); this.fx = null; pass(this.post, base, { uA: this.cur.t, uB: this.from.t }, bright); return effects(); }
     if (!this.fx) { const w = Math.max(2, this.w >> 2), h = Math.max(2, this.h >> 2); this.fx = [this.target(), this.target(), this.target(w, h), this.target(w, h)]; this.fx.forEach(x => this.clear(x)); }
     const [acc, next, g1, g2] = this.fx;
     pass(this.comp, next.f, { uA: this.cur.t, uB: this.from.t, uL: on ? L.a.t : this.img, uAcc: acc.t }, { uLayer: on ? v.lop : 0, uBlend: this.blend || 0, uKeep: v.trails > 0 ? Math.pow(.7 + .29 * v.trails, dt * 60) : 0 }); this.fx[0] = next; this.fx[1] = acc;
     if (v.glow > 0) { pass(this.blur, g1.f, { uA: next.t }, { uDirX: 1.4, uDirY: 0, uCut: .25 }, g1.w, g1.h); pass(this.blur, g2.f, { uA: g1.t }, { uDirX: 0, uDirY: 1.4, uCut: 0 }, g1.w, g1.h); }
-    pass(this.final, null, { uA: next.t, uG: g2.t }, { uGlow: v.glow * 1.6 });
+    pass(this.final, base, { uA: next.t, uG: g2.t }, { uGlow: v.glow * 1.6, ...bright }); effects();
   }
 }

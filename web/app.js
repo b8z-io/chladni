@@ -1,6 +1,7 @@
 import { Audio } from './audio.js';
 import { Gfx, parse, isToy, CHANNELS } from './gfx.js';
 import { controls, slider, dropWhere, mods, setMods, modulate, modWatch } from './controls.js';
+import { EFFECTS, COMMON } from './effects.js';
 import { PALETTES, valid, floats, fromImage } from './palettes.js';
 import { Midi } from './midi.js';
 import { Timeline } from './timeline.js';
@@ -49,6 +50,27 @@ async function setLayer(o) {
   catch (e) { if (my == layerTicket) { setLayer(null); toast(`${name} could not be used as the second scene:\n${e.message}`, 12000); } }
 }
 $('layer').onchange = () => { const name = $('layer').value; checkpoint(); setLayer({ name, blend: layer.blend }); }; $('blend').onchange = () => { const b = +$('blend').value; checkpoint(); layer.blend = gfx.blend = b; store.set('layer', layer); };
+
+// Finishing effects: three slots. Their sliders are fx1:len and so on, so MIDI, the timeline and ∿ treat them like any other.
+const SLOTS = [0, 1, 2], fxs = SLOTS.map(() => null), specs = id => [COMMON, ...EFFECTS[id].params], saveFx = () => store.set('fx', fxState());
+const fxState = () => SLOTS.map(i => fxs[i] && { id: fxs[i].id, p: Object.fromEntries(Object.keys(fxs[i].p).map(k => [k, controls.get(`fx${i + 1}:${k}`)?.get() ?? fxs[i].p[k]])) });
+const fxUi = SLOTS.map(i => {
+  const d = document.createElement('div'), r = document.createElement('div'), s = document.createElement('select'), up = document.createElement('button'), box = document.createElement('div'); d.className = 'fx'; r.className = 'row'; s.id = 'fx' + (i + 1); s.ariaLabel = `Effect ${i + 1}`;
+  s.add(new Option('None', '')); for (const k in EFFECTS) s.add(new Option(EFFECTS[k].name, k)); up.textContent = '↑'; up.title = 'Move up'; up.ariaLabel = `Move effect ${i + 1} up`; up.hidden = !i; up.onclick = () => { checkpoint(); swapFx(i - 1, i); };
+  s.onchange = () => { checkpoint(); for (const k of [...mods.keys()]) if (k.startsWith(`fx${i + 1}:`)) mods.delete(k); store.set('mods', Object.fromEntries(mods)); setFx(i, s.value ? { id: s.value } : null); saveFx(); }; r.append(s, up); d.append(r, box); $('effects').append(d); return { s, up, box };
+});
+function setFx(i, o) {
+  const id = Object.hasOwn(EFFECTS, o?.id ?? '') ? o.id : '', ui = fxUi[i], pre = `fx${i + 1}:`; dropWhere(k => k.startsWith(pre)); ui.box.replaceChildren(); ui.s.value = id; ui.up.disabled = !id; fxs[i] = null;
+  try { const p = id && Object.fromEntries(specs(id).map(([k, , min, max, def]) => [k, Number.isFinite(o.p?.[k]) ? Math.min(max, Math.max(min, o.p[k])) : def])); gfx.setEffect(i, id, p); if (!id) return drawPads();
+    fxs[i] = { id, p }; for (const [k, label, min, max, def, step] of specs(id)) slider(ui.box, pre + k, label, min, max, p[k], step, def, (x, src) => { p[k] = x; if (!live(src)) saveFx(); }).label = `${EFFECTS[id].name}: ${label}`; drawPads();
+  } catch (e) { ui.s.value = ''; gfx.setEffect(i, ''); toast(`${EFFECTS[id].name} does not work on this graphics card:\n${e.message}`, 12000); }
+}
+const setChain = l => { SLOTS.forEach(i => setFx(i, Array.isArray(l) ? l[i] : null)); saveFx(); };
+// What follows a slider (∿ and timeline lanes) moves with its effect
+function swapFx(a, b) {
+  const l = fxState(), A = `fx${a + 1}:`, B = `fx${b + 1}:`, other = k => k.startsWith(A) ? B + k.slice(4) : k.startsWith(B) ? A + k.slice(4) : k, m = [...mods]; [l[a], l[b]] = [l[b], l[a]];
+  mods.clear(); for (const [k, x] of m) mods.set(other(k), x); for (const x of tl.lanes) x.id = other(x.id); setFx(a, l[a]); setFx(b, l[b]); saveFx(); store.set('mods', Object.fromEntries(mods)); saveTl();
+}
 
 // Palettes
 let palette = { name: '', colors: null }; const swatches = [0, 1, 2, 3, 4].map(i => { const e = document.createElement('input'); e.type = 'color'; e.ariaLabel = `Palette colour ${i + 1}`; e.onclick = () => checkpoint(); e.oninput = () => setPalette('Custom', swatches.map(s => s.value)); $('swatches').append(e); return e; });
@@ -155,15 +177,15 @@ midi.save(); if (midi.lpd || Object.keys(midi.map).length) midi.start().catch(()
 
 // Presets: the whole look, scene settings and timeline. Files in presets/ on the server show up for everyone.
 let mine = store.get('presets', {}), shared = {};
-const snapshot = () => ({ app: 'chladni', scene: scenes[idx], params: baseParams(), look: base(), style: $('style').value, timeline: tl.dump(), palette: { ...palette }, layer: { ...layer, params: gfx.layer ? { ...gfx.layer.params } : undefined }, mods: Object.fromEntries([...mods].filter(([k]) => !k.includes('/') || k.startsWith(scenes[idx] + '/')).map(([k, m]) => [k, { ...m }])) });
+const snapshot = () => ({ app: 'chladni', scene: scenes[idx], params: baseParams(), look: base(), style: $('style').value, timeline: tl.dump(), palette: { ...palette }, fx: fxState(), layer: { ...layer, params: gfx.layer ? { ...gfx.layer.params } : undefined }, mods: Object.fromEntries([...mods].filter(([k]) => !k.includes('/') || k.startsWith(scenes[idx] + '/')).map(([k, m]) => [k, { ...m }])) });
 const listPresets = sel => { const g = (label, o) => { const e = document.createElement('optgroup'); e.label = label; for (const n of Object.keys(o).sort()) e.append(new Option(n, label[0] + n)); return e; }; $('presets').replaceChildren(new Option('Load a preset…', ''), g('Mine', mine), g('Server', shared)); $('presets').value = sel || ''; };
-async function applyPreset(p) { if (p?.app != 'chladni' || !p.look) return toast('That is not a preset from this app.'); for (const [k, , , , def] of GLOBALS) if (['glow', 'trails', 'lop'].includes(k) && !(k in p.look)) controls.get(k).set(def, 'load'); for (const k in p.look) controls.get(k)?.set(p.look[k], 'load'); setMods(p.mods); store.set('mods', Object.fromEntries(mods)); setPalette(p.palette?.name || '', p.palette?.colors); setLayer(p.layer); $('style').value = p.style || 'chrome'; $('style').onchange(); tl.load(p.timeline); $('loop').value = tl.loop; tl.applied = p.scene; const i = scenes.indexOf(p.scene); if (i >= 0) await loadScene(i, p.params); else toast(`This preset needs ${p.scene}, which is not in the scenes folder.`); saveTl(); }
+async function applyPreset(p) { if (p?.app != 'chladni' || !p.look) return toast('That is not a preset from this app.'); for (const [k, , , , def] of GLOBALS) if (['glow', 'trails', 'lop'].includes(k) && !(k in p.look)) controls.get(k).set(def, 'load'); setChain(p.fx); for (const k in p.look) controls.get(k)?.set(p.look[k], 'load'); setMods(p.mods); store.set('mods', Object.fromEntries(mods)); setPalette(p.palette?.name || '', p.palette?.colors); setLayer(p.layer); $('style').value = p.style || 'chrome'; $('style').onchange(); tl.load(p.timeline); $('loop').value = tl.loop; tl.applied = p.scene; const i = scenes.indexOf(p.scene); if (i >= 0) await loadScene(i, p.params); else toast(`This preset needs ${p.scene}, which is not in the scenes folder.`); saveTl(); }
 const current = () => { const s = $('presets').value; return s && (s[0] == 'M' ? mine : shared)[s.slice(1)]; }; $('presets').onchange = () => { const p = current(), s = $('presets').value; if (p) { checkpoint(); applyPreset(p); $('presets').value = s; } };
 $('savePreset').onclick = () => { const n = $('presetName').value.trim(); if (!n) { $('presetName').focus(); return toast('Give the preset a name first.', 3000); } mine[n] = snapshot(); store.set('presets', mine); listPresets('M' + n); $('presetName').value = ''; toast(`Saved ${n}.`, 2000); };
 $('delPreset').onclick = () => { const s = $('presets').value; if (s[0] != 'M') return toast('Choose one of your own presets first.', 3000); if (confirm(`Delete ${s.slice(1)}?`)) { delete mine[s.slice(1)]; store.set('presets', mine); listPresets(); } };
 $('exportPreset').onclick = () => { const n = ($('presets').value.slice(1) || 'look').replace(/[^\w -]/g, ''), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot(), null, 1)], { type: 'application/json' })); a.download = n + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); };
 $('importPreset').onclick = () => $('presetFile').click(); $('presetFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const p = JSON.parse(await f.text()); await applyPreset(p); if (p.app == 'chladni') { const n = f.name.replace(/\.json$/, ''); mine[n] = p; store.set('presets', mine); listPresets('M' + n); } } catch { toast('That file is not a readable preset.'); } };
-$('resetLook').onclick = () => { checkpoint(); for (const [id, , , , def] of [...GLOBALS, ...MODEL]) controls.get(id).set(def, 'load'); setMods({}); store.set('mods', {}); setPalette(''); setLayer(null); };
+$('resetLook').onclick = () => { checkpoint(); for (const [id, , , , def] of [...GLOBALS, ...MODEL]) controls.get(id).set(def, 'load'); setMods({}); store.set('mods', {}); setPalette(''); setLayer(null); setChain(null); };
 
 // Undo: a snapshot is taken just before each change made by hand
 const past = []; let undoing = false;
@@ -173,7 +195,7 @@ for (const e of ['pointerdown', 'keydown']) $('panel').addEventListener(e, x => 
 modWatch.add(when => when == 'before' ? checkpoint() : store.set('mods', Object.fromEntries(mods))); $('undo').onclick = undo; $('undo').disabled = true;
 const names = Object.keys(PALETTES), nextPalette = () => { checkpoint(); setPalette(names[(names.indexOf(palette.name) + 1) % names.length]); hud(palette.name); };
 const shuffle = () => { checkpoint(); const other = names.filter(n => n != palette.name); setPalette(other[Math.floor(Math.random() * other.length)]); step(1 + Math.floor(Math.random() * (scenes.length - 1))); }; $('shuffle').onclick = shuffle;
-setMods(store.get('mods', {})); { const p = q.has('palette') ? { name: names.find(n => n.toLowerCase() == q.get('palette').toLowerCase()) } : store.get('palette', {}); setPalette(p?.name || '', p?.colors); }
+setChain(q.has('fx') ? q.get('fx').split(',').map(id => ({ id })) : store.get('fx', null)); setMods(store.get('mods', {})); { const p = q.has('palette') ? { name: names.find(n => n.toLowerCase() == q.get('palette').toLowerCase()) } : store.get('palette', {}); setPalette(p?.name || '', p?.colors); }
 listPresets(); list('presets/').then(async fs => { for (const n of fs.filter(n => n.endsWith('.json'))) try { shared[n.slice(0, -5)] = await (await fetch('presets/' + encodeURIComponent(n))).json(); } catch {} listPresets($('presets').value); if (q.has('preset')) { const p = mine[q.get('preset')] || shared[q.get('preset')]; if (p) { await sceneReady; applyPreset(p); } } }).catch(() => {});
 
 // Output
@@ -205,7 +227,7 @@ addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLower
   if (k == 'arrowright') step(1); else if (k == 'arrowleft') step(-1); else if (k == 'f') full(); else if (k == 'h') hide(!pinned); else if (k == 't') showTl($('timeline').hidden); else if (k == 'r') { texts.delete(scenes[idx]); loadScene(idx); } else if (k == '?') $('help').showModal(); else if (k == 'b') press.hit(); else if (k == 'x') shuffle(); else if (k == 'p') nextPalette(); else if (k == 's') still = true; else if (k == 'u') undo(); else if (k == ' ' && !e.target.matches('button')) { e.preventDefault(); toggle(); } });
 $('prev').onclick = () => midi.learning ? midi.pick('a:prev', 'previous scene') : step(-1); $('next').onclick = () => midi.learning ? midi.pick('a:next', 'next scene') : step(1); $('scene').onchange = e => loadScene(+e.target.value);
 
-window.chladni = { audio, gfx, v, tl, midi, controls }; // handy from the console
+window.chladni = { audio, gfx, v, fxs, setChain, tl, midi, controls }; // handy from the console
 let last = performance.now(); const bars = [...$('meter').children];
 function frame(now) {
   requestAnimationFrame(frame); const dt = Math.min(.1, Math.max(.001, (now - last) / 1000)); last = now;
