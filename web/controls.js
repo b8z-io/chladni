@@ -1,8 +1,8 @@
 // Every slider registers here, so MIDI, automation and presets can all drive it the same way.
 export const controls = new Map(), watchers = new Set();
 // Any slider can follow the music: id -> { src, amt }. The slider keeps its own value; the movement is added on top each frame.
-export const mods = new Map(), SOURCES = [['', 'Off'], ['bass', 'Bass'], ['mid', 'Middle'], ['high', 'Treble'], ['level', 'Loudness'], ['beat', 'Beat']], modWatch = new Set();
-const FIXED = new Set(['gain', 'release', 'cycle', 'scale']); // these shape the sound itself or the canvas
+export const mods = new Map(), SOURCES = [['', 'Off'], ['bass', 'Bass'], ['mid', 'Middle'], ['high', 'Treble'], ['level', 'Loudness'], ['beat', 'Beat'], ['w1', 'Wave, 1 bar'], ['w4', 'Wave, 4 bars'], ['w16', 'Wave, 16 bars'], ['r1', 'Ramp, 1 bar'], ['r4', 'Ramp, 4 bars'], ['sq', 'On and off, every beat'], ['rnd', 'Random, every beat']], modWatch = new Set();
+const FIXED = new Set(['gain', 'release', 'cycle', 'scale', 'fade', 'morph', 'tsize']); // these shape the sound itself or the canvas
 export function modulate(audio) {
   for (const [id, m] of mods) { const c = controls.get(id); if (!c || !m.src) continue; const x = c.get() + m.amt * (c.max - c.min) * Math.min(1, audio[m.src] || 0), s = c.step; c.apply(Math.min(c.max, Math.max(c.min, s ? Math.round(x / s) * s : x)), 'mod'); }
 }

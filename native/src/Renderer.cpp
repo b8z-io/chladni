@@ -38,13 +38,23 @@ void Renderer::newOpenGLContextCreated() {
     glGenVertexArrays (1, &vao); glBindVertexArray (vao); specT = dataTex (1); waveT = dataTex (1); histT = dataTex (HIST); imgT = texture (GL_CLAMP_TO_EDGE); const GLuint z = 0; glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &z);
     juce::String e; postP = compile (head + post, e); w = h = 0; loaded = -1; scene = {}; mix = 1; last = 0; const juce::ScopedLock l (lock); if (e.isNotEmpty()) error = e; imageDirty = image.isValid();
 }
-void Renderer::openGLContextClosing() { if (! usable) return; spout.release(); freeTargets(); for (auto* t : { &specT, &waveT, &histT, &imgT }) { glDeleteTextures (1, t); *t = 0; } glDeleteProgram (scene.id); glDeleteProgram (postP.id); glDeleteVertexArrays (1, &vao); scene = {}; postP = {}; }
+void Renderer::openGLContextClosing() { stopNdi(); if (! usable) return; spout.release(); freeTargets(); for (auto* t : { &specT, &waveT, &histT, &imgT }) { glDeleteTextures (1, t); *t = 0; } glDeleteProgram (scene.id); glDeleteProgram (postP.id); glDeleteVertexArrays (1, &vao); scene = {}; postP = {}; }
 void Renderer::pass (const Prog& p, unsigned fbo, const std::map<juce::String, float>& f, std::initializer_list<std::pair<const char*, unsigned>> tex) {
     glUseProgram (p.id); glBindFramebuffer (GL_FRAMEBUFFER, fbo); glViewport (0, 0, w, h);
     for (auto& [k, x] : f) if (auto i = p.u.find (k); i != p.u.end()) glUniform1f (i->second, x);
     if (auto i = p.u.find ("uRes"); i != p.u.end()) glUniform2f (i->second, (float) w, (float) h);
     int n = 0; for (auto& [k, t] : tex) if (auto i = p.u.find (k); i != p.u.end()) { glActiveTexture ((GLenum) (GL_TEXTURE0 + n)); glBindTexture (GL_TEXTURE_2D, t); glUniform1i (i->second, n++); }
     glActiveTexture (GL_TEXTURE0); glDrawArrays (GL_TRIANGLES, 0, 3);
+}
+void Renderer::stopNdi() { ndi.close(); receivers = -1; if (pbo[0]) { glDeleteBuffers (2, pbo); pbo[0] = pbo[1] = 0; } pboFull = false; pboW = pboH = 0; }
+// Two buffers: this frame is copied out in the background while the last one, already finished, goes to NDI.
+void Renderer::sendNdi (bool on) {
+    if (! on) { ndiFailed = false; if (ndi.isOpen()) stopNdi(); return; } if (ndiFailed) return;
+    if (! ndi.isOpen()) { juce::String e; if (! ndi.open ("Chladni", e)) { ndiFailed = true; const juce::ScopedLock l (lock); error = e; return; } glGenBuffers (2, pbo); }
+    const auto bytes = (GLsizeiptr) w * h * 4; if (w != pboW || h != pboH) { for (auto b : pbo) { glBindBuffer (GL_PIXEL_PACK_BUFFER, b); glBufferData (GL_PIXEL_PACK_BUFFER, bytes, nullptr, GL_STREAM_READ); } pboW = w; pboH = h; pboFull = false; }
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, out.fbo); glPixelStorei (GL_PACK_ALIGNMENT, 4); glBindBuffer (GL_PIXEL_PACK_BUFFER, pbo[pboAt]); glReadPixels (0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, nullptr); pboAt ^= 1;
+    if (pboFull) { glBindBuffer (GL_PIXEL_PACK_BUFFER, pbo[pboAt]); if (auto* p = (const juce::uint8*) glMapBufferRange (GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT)) { ndi.frame (p, w, h); glUnmapBuffer (GL_PIXEL_PACK_BUFFER); } } pboFull = true;
+    glBindBuffer (GL_PIXEL_PACK_BUFFER, 0); receivers = ndi.receivers();
 }
 void Renderer::renderOpenGL() {
     if (! usable) { glClearColor (0, 0, 0, 1); glClear (GL_COLOR_BUFFER_BIT); return; }
@@ -63,6 +73,7 @@ void Renderer::renderOpenGL() {
     auto& ps = scenes[(size_t) loaded].params; for (size_t i = 0; i < ps.size(); ++i) { const float k = i < 4 ? v.p[i] : .5f; auto& p = ps[i]; f[p.id] = k < .5f ? p.lo + (p.def - p.lo) * k * 2 : p.def + (p.hi - p.def) * (k * 2 - 1); }
     pass (scene, spare.fbo, f, { { "uSpec", specT }, { "uWave", waveT }, { "uHist", histT }, { "uPrev", cur.tex }, { "uImage", imgT } }); std::swap (cur, spare);
     pass (postP, out.fbo, f, { { "uA", cur.tex }, { "uB", from.tex } });
+    sendNdi (v.ndi);
     if (v.spout) spout.send (out.fbo, (unsigned) w, (unsigned) h); else spout.release();
     const float s = std::min ((float) sw / (float) w, (float) sh / (float) h); const int bw = juce::roundToInt ((float) w * s), bh = juce::roundToInt ((float) h * s), bx = (sw - bw) / 2, by = (sh - bh) / 2;
     glBindFramebuffer (GL_DRAW_FRAMEBUFFER, (GLuint) screen); glViewport (0, 0, sw, sh); glClearColor (0, 0, 0, 1); glClear (GL_COLOR_BUFFER_BIT); glBindFramebuffer (GL_READ_FRAMEBUFFER, out.fbo); glBlitFramebuffer (0, 0, w, h, bx, by, bx + bw, by + bh, GL_COLOR_BUFFER_BIT, GL_LINEAR); glBindFramebuffer (GL_FRAMEBUFFER, (GLuint) screen); glBindVertexArray (0); glUseProgram (0); ++frames;

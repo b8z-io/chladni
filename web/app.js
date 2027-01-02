@@ -1,44 +1,57 @@
 import { Audio } from './audio.js';
-import { Gfx, parse, isToy, CHANNELS } from './gfx.js';
+import { Gfx, parse, isToy, CHANNELS, TRANSITIONS } from './gfx.js';
 import { controls, slider, dropWhere, mods, setMods, modulate, modWatch } from './controls.js';
 import { EFFECTS, COMMON } from './effects.js';
 import { PALETTES, valid, floats, fromImage } from './palettes.js';
 import { Midi } from './midi.js';
 import { Timeline } from './timeline.js';
+import { Clock } from './clock.js';
+import { Words, FONTS, STYLES, MOVES } from './text.js';
+import { WHOLE, good, inverse, Handles } from './mapping.js';
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('chladni.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('chladni.' + k, JSON.stringify(v)); } catch {} } };
 let tt; const toast = (m, ms = 6000) => { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('toast').hidden = true, ms); };
 const audio = new Audio($('player')); let gfx; try { gfx = new Gfx($('c')); } catch (e) { toast(e.message, 1e9); throw e; }
 
-const GLOBALS = [['gain', 'Sensitivity', .2, 3, 1], ['release', 'Smoothness', 0, 1, .5], ['speed', 'Speed', 0, 3, 1], ['hue', 'Colour', 0, 1, .02], ['spread', 'Colour range', 0, 2, .6], ['bright', 'Brightness', .2, 2.5, 1], ['sym', 'Symmetry', 1, 16, 1, 1], ['punch', 'Beat zoom', 0, 1, .3], ['flash', 'Beat flash', 0, 1, .2], ['glow', 'Glow', 0, 1, 0], ['trails', 'Trails', 0, 1, 0], ['lop', 'Second scene strength', 0, 1, .6], ['cycle', 'Change scene every (s, 0 = off)', 0, 180, 0, 5], ['scale', 'Resolution', .25, 1, 1, .05]];
+const GLOBALS = [['gain', 'Sensitivity', .2, 3, 1], ['release', 'Smoothness', 0, 1, .5], ['speed', 'Speed', 0, 3, 1], ['hue', 'Colour', 0, 1, .02], ['spread', 'Colour range', 0, 2, .6], ['bright', 'Brightness', .2, 2.5, 1], ['sym', 'Symmetry', 1, 16, 1, 1], ['punch', 'Beat zoom', 0, 1, .3], ['flash', 'Beat flash', 0, 1, .2], ['glow', 'Glow', 0, 1, 0], ['trails', 'Trails', 0, 1, 0], ['lop', 'Second scene strength', 0, 1, .6], ['cycle', 'Change scene every (s, 0 = off)', 0, 180, 0, 5], ['scale', 'Resolution', .25, 1, 1, .05], ['fade', 'Time (s)', .05, 8, 1.2], ['morph', 'Glide between presets (s)', 0, 16, 0], ['topa', 'Strength', 0, 1, 1], ['tsize', 'Size', .05, 1, .4]];
+const BOX = { lop: 'layerParams', fade: 'transParams', morph: 'morphBox', topa: 'textParams', tsize: 'textParams' };
 const MODEL = [['spin', 'Spin', -3, 3, .6], ['react', 'Reaction', 0, 2, .8]];
 const v = Object.fromEntries([...GLOBALS, ...MODEL].map(g => [g[0], g[4]])); Object.assign(v, store.get('look', {}));
 for (const g of GLOBALS) if (q.has(g[0]) && isFinite(+q.get(g[0]))) v[g[0]] = +q.get(g[0]);
 // Saved values come from the sliders, not from v, because v also carries whatever the music is adding.
 const live = src => src == 'auto' || src == 'mod', base = () => Object.fromEntries(Object.keys(v).map(k => [k, controls.get(k)?.get() ?? v[k]])), baseParams = () => Object.fromEntries(Object.keys(params).map(k => [k, controls.get(scenes[idx] + '/' + k)?.get() ?? params[k]]));
-for (const [id, label, min, max, def, step] of GLOBALS) slider($(id == 'lop' ? 'layerParams' : 'globals'), id, label, min, max, v[id], step, def, (x, src) => { v[id] = x; if (!live(src)) store.set('look', base()); });
+for (const [id, label, min, max, def, step] of GLOBALS) slider($(BOX[id] || 'globals'), id, label, min, max, v[id], step, def, (x, src) => { v[id] = x; if (!live(src)) store.set('look', base()); });
 for (const [id, label, min, max, def, step] of MODEL) slider($('modelParams'), id, label, min, max, v[id], step, def, (x, src) => { v[id] = x; if (!live(src)) store.set('look', base()); });
 
 // Scenes: every .frag file in the scenes folder is picked up from the server's directory listing.
 const list = async dir => { const r = await fetch(dir, { cache: 'no-store' }); if (!r.ok) throw Error(`${dir} returned ${r.status}`); return (await r.json()).filter(f => f.type == 'file').map(f => f.name); };
 let midi, ok; const sceneReady = new Promise(r => ok = r);
 let scenes = [], idx = -1, params = {}, changed = performance.now(), ticket = 0, want = 0; const texts = new Map();
-let own1 = store.get('shaders', {}); const fetchScene = async name => { if (own1[name]) { texts.set(name, own1[name]); return own1[name]; } const r = await fetch('scenes/' + encodeURIComponent(name), { cache: 'no-store' }); if (!r.ok) throw Error('HTTP ' + r.status); const t = await r.text(); texts.set(name, t); return t; };
+// Two scenes need code of their own, so they live here and not in the scenes folder, where the plugin would pick them up.
+const BUILT = {
+  'milkdrop.frag': `// @param tint 0 1 0 Palette colours\nuniform sampler2D uMilk;\nvec3 scene(vec2 uv,vec2 p){vec3 c=min(texture(uMilk,vec2(uv.x,1.-uv.y)).rgb,.985);float l=dot(c,vec3(.3,.6,.1));c=mix(c,min(pal(.1+l*.7)*l*1.5,.985),tint);return -log(1.-c)/1.35;}`,
+  'swarm.frag': `// @swarm\n// @param shape 0 3 1 Shape\n// @param turb 0 2 0.45 Turbulence\n// @param amount 10 400 120 Particles (thousands)\n// @param trail 0 0.97 0.6 Trail\n// @param dotsize 1 8 2.2 Dot size\nvec3 scene(vec2 uv,vec2 p){return texture(uPrev,uv).rgb*trail;}` };
+let own1 = store.get('shaders', {}); const fetchScene = async name => { const here = own1[name] || BUILT[name]; if (here) { texts.set(name, here); return here; } const r = await fetch('scenes/' + encodeURIComponent(name), { cache: 'no-store' }); if (!r.ok) throw Error('HTTP ' + r.status); const t = await r.text(); texts.set(name, t); return t; };
 async function loadScene(i, over) {
   const my = ++ticket; i = (i + scenes.length) % scenes.length; const name = scenes[i]; want = i;
   try {
-    const src = texts.get(name) ?? await fetchScene(name); if (my != ticket) return; const meta = parse(src); gfx.load(src, meta.params, meta.channels); $('credit').textContent = meta.credit ? 'By ' + meta.credit : ''; $('credit').hidden = !meta.credit; $('delShader').hidden = $('saveShader').hidden = !own1[name];
+    const src = texts.get(name) ?? await fetchScene(name); if (my != ticket) return; const meta = parse(src); gfx.load(src, meta.params, meta.channels); if (cutNext) gfx.mix = 1; cutNext = false; $('milkBox').hidden = name != 'milkdrop.frag'; $('credit').textContent = meta.credit ? 'By ' + meta.credit : ''; $('credit').hidden = !meta.credit; $('delShader').hidden = $('saveShader').hidden = !own1[name];
     params = Object.fromEntries(meta.params.map(p => [p.id, p.def])); const saved = over || store.get('scene.' + name, {}); for (const k in params) if (k in saved) params[k] = saved[k];
     $('params').replaceChildren(); dropWhere(k => k.includes('/')); for (const p of meta.params) slider($('params'), name + '/' + p.id, p.label, p.min, p.max, params[p.id], 0, p.def, (x, src) => { params[p.id] = x; if (!live(src)) store.set('scene.' + name, Object.fromEntries(meta.params.map(m => [m.id, controls.get(name + '/' + m.id)?.get() ?? params[m.id]]))); });
     drawPads();
     if (/uImage|image\(/.test(src) && !gfx.has) toast('This scene is made for your own image or video. Choose one in the panel.');
   } catch (e) { if (my == ticket) toast(`${name} did not load:\n${e.message}`, 15000); }
-  if (my == ticket) { idx = i; $('scene').value = i; store.set('last', name); changed = performance.now(); }
+  if (my == ticket) { idx = i; $('scene').value = i; store.set('last', name); changed = performance.now(); markGrid(); }
 }
-const step = d => loadScene(want + d); // from the scene last asked for, so quick taps all count
+let cutNext = false, queue = null; const clock = new Clock();
+// With Launch on set to beat or bar, a change asked for by hand waits for it. The last one asked for wins.
+const launch = f => { if (!drive.quant || !source) return f(); queue = f; hud(drive.quant == 1 ? 'On the beat…' : 'On the bar…'); };
+const step = d => { want = (want + d + scenes.length) % scenes.length; const i = want; launch(() => loadScene(i)); }; // from the scene last asked for, so quick taps all count
+
+const drive = Object.assign({ every: 0, last: 8, scope: 1, cut: 0, quant: 0 }, store.get('drive', {}));
 
 // Shaders you paste in: Shadertoy code (mainImage) or this app's own format. Kept in this browser; export to share.
-const fillScenes = () => { $('scene').replaceChildren(...scenes.map((n, i) => new Option(n.replace(/\.frag$/, '').replace(/[-_]/g, ' ').replace(/^./, c => c.toUpperCase()) + (own1[n] ? ' (yours)' : ''), i))); $('scene').value = want; const l = $('layer'), keep = layer.name; l.replaceChildren(new Option('Off', ''), ...[...$('scene').options].map(o => new Option(o.text, scenes[o.value]))); l.value = keep; };
+const fillScenes = () => { $('scene').replaceChildren(...scenes.map((n, i) => new Option(n.replace(/\.frag$/, '').replace(/[-_]/g, ' ').replace(/^./, c => c.toUpperCase()) + (own1[n] ? ' (yours)' : ''), i))); $('scene').value = want; drawGrid(); const l = $('layer'), keep = layer.name; l.replaceChildren(new Option('Off', ''), ...[...$('scene').options].map(o => new Option(o.text, scenes[o.value]))); l.value = keep; };
 
 // Second scene, drawn over the first with its own saved sliders
 const BLENDS = ['Add light', 'On top', 'Behind', 'Inside its shapes']; BLENDS.forEach((t, i) => $('blend').add(new Option(t, i)));
@@ -90,11 +103,11 @@ $('shAdd').onclick = () => {
     if (!isToy(code) && !/\bvec3\s+scene\s*\(/.test(code)) throw Error('This needs a mainImage() function. If the shader has Buffer or Common tabs, paste Common above the Image code. Buffer tabs are not supported.');
     if (scenes.includes(name) && !own1[name]) throw Error('A built-in scene has that name. Choose another.');
     code = (credit ? `// @credit ${credit}\n` : '') + (isToy(code) ? [0, 1, 2, 3].map(i => `// @channel${i} ${$('ch' + i).value}\n`).join('') : '') + code; const m = parse(code); gfx.finish(gfx.job(code, m.params));
-    own1[name] = code; store.set('shaders', own1); texts.set(name, code); if (!scenes.includes(name)) scenes.push(name); fillScenes(); $('shader').close(); loadScene(scenes.indexOf(name)); $('shCode').value = $('shName').value = $('shCredit').value = '';
+    own1[name] = code; delete thumbs[name]; store.set('shaders', own1); texts.set(name, code); if (!scenes.includes(name)) scenes.push(name); fillScenes(); $('shader').close(); loadScene(scenes.indexOf(name)); $('shCode').value = $('shName').value = $('shCredit').value = '';
   } catch (e) { $('shErr').textContent = e.message; }
 };
 $('saveShader').onclick = () => { const n = scenes[idx], a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([own1[n]], { type: 'text/plain' })); a.download = n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); };
-$('delShader').onclick = () => { const n = scenes[idx]; if (!confirm(`Delete ${n}?`)) return; delete own1[n]; store.set('shaders', own1); texts.delete(n); scenes.splice(idx, 1); fillScenes(); loadScene(idx); };
+$('delShader').onclick = () => { const n = scenes[idx]; if (!confirm(`Delete ${n}?`)) return; delete own1[n]; delete thumbs[n]; store.set('thumbs', thumbs); store.set('shaders', own1); texts.delete(n); scenes.splice(idx, 1); fillScenes(); loadScene(idx); };
 
 // Sound
 let source = null; const start = () => { $('start').hidden = true; $('panel').hidden = q.get('ui') == '0'; };
@@ -158,9 +171,9 @@ $('addCue').onclick = () => tl.cue(scenes[idx]); $('tlOn').onclick = () => { tl.
 $('tlClear').onclick = () => { if (confirm('Remove every lane and cue?')) { tl.load({ loop: tl.loop }); saveTl(); } };
 const fillLanes = () => $('addLane').replaceChildren(new Option('Add lane…', ''), ...[...controls.values()].map(c => new Option(c.id.includes('/') ? 'Scene: ' + c.label : c.label, c.id)));
 $('addLane').onpointerdown = $('addLane').onfocus = fillLanes; fillLanes(); $('addLane').onchange = () => { const c = controls.get($('addLane').value); if (c) tl.add(c.id, c.label); $('addLane').value = ''; };
-const ACTIONS = { prev: 'Previous scene', next: 'Next scene', random: 'Random scene', hit: 'Beat hit (manual)', black: 'Blackout (hold)', freeze: 'Freeze (hold)', reset: 'Reset look', shuffle: 'Shuffle scene and palette', palette: 'Next palette', undo: 'Undo', still: 'Save a still', arm: 'Record moves', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(n => ['preset' + n, 'Preset ' + n])) };
-const nth = n => { const all = [...Object.keys(mine).sort().map(k => ['M' + k, mine[k]]), ...Object.keys(shared).sort().map(k => ['S' + k, shared[k]])][n - 1]; if (!all) return toast(`There is no preset ${n} yet. Save a look to fill it.`, 3000); $('presets').value = all[0]; applyPreset(all[1]); };
-const press = { prev: () => step(-1), next: () => step(1), random: () => step(1 + Math.floor(Math.random() * (scenes.length - 1))), hit: () => { audio.beat = 1; audio.beats++; gfx.hitv = 1; }, reset: () => $('resetLook').click(), arm: () => $('arm').click(), shuffle: () => shuffle(), palette: () => nextPalette(), undo: () => undo(), still: () => still = true }; for (let n = 1; n < 9; n++) press['preset' + n] = () => nth(n);
+const ACTIONS = { prev: 'Previous scene', next: 'Next scene', random: 'Random scene', hit: 'Beat hit (manual)', black: 'Blackout (hold)', freeze: 'Freeze (hold)', reset: 'Reset look', shuffle: 'Shuffle scene and palette', palette: 'Next palette', undo: 'Undo', still: 'Save a still', arm: 'Record moves', tap: 'Tap tempo', auto: 'Autopilot on or off', milk: 'Next MilkDrop preset', trans: 'Next transition style', words: 'Text on or off', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(n => ['preset' + n, 'Preset ' + n])) };
+const nth = n => { const all = [...Object.keys(mine).sort().map(k => ['M' + k, mine[k]]), ...Object.keys(shared).sort().map(k => ['S' + k, shared[k]])][n - 1]; if (!all) return toast(`There is no preset ${n} yet. Save a look to fill it.`, 3000); $('presets').value = all[0]; launch(() => applyPreset(all[1])); };
+const press = { prev: () => step(-1), next: () => step(1), random: () => step(1 + Math.floor(Math.random() * (scenes.length - 1))), hit: () => { audio.beat = 1; audio.beats++; gfx.hitv = 1; }, reset: () => $('resetLook').click(), arm: () => $('arm').click(), shuffle: () => shuffle(), palette: () => nextPalette(), undo: () => undo(), still: () => still = true, tap: () => { clock.tap(); paintTempo(); }, auto: () => { $('every').value = drive.every ? 0 : drive.last || 8; $('every').onchange(); hud(drive.every ? 'Autopilot on' : 'Autopilot off'); }, milk: () => nextMilk(), trans: () => { $('trans').value = (+$('trans').value + 2) % (TRANSITIONS.length + 1) - 1; $('trans').onchange(); hud($('trans').selectedOptions[0].text); }, words: () => { const c = controls.get('topa'); c.set(c.get() > 0 ? 0 : 1, 'user'); } }; for (let n = 1; n < 9; n++) press['preset' + n] = () => nth(n);
 const actions = Object.fromEntries(Object.entries(press).map(([k, f]) => [k, d => d && f()])); actions.black = d => gfx.blackout = d; actions.freeze = d => gfx.frozen = d;
 let ht; const hud = m => { if (document.fullscreenElement) return; $('hud').textContent = m; $('hud').hidden = false; clearTimeout(ht); ht = setTimeout(() => $('hud').hidden = true, 1200); };
 midi = new Midi(store, actions, { status: m => $('midiState').textContent = m, hud, actionNames: ACTIONS, automated: id => tl.on && tl.lanes.some(l => l.id == id), changed: () => drawPads() });
@@ -177,20 +190,20 @@ midi.save(); if (midi.lpd || Object.keys(midi.map).length) midi.start().catch(()
 
 // Presets: the whole look, scene settings and timeline. Files in presets/ on the server show up for everyone.
 let mine = store.get('presets', {}), shared = {};
-const snapshot = () => ({ app: 'chladni', scene: scenes[idx], params: baseParams(), look: base(), style: $('style').value, timeline: tl.dump(), palette: { ...palette }, fx: fxState(), layer: { ...layer, params: gfx.layer ? { ...gfx.layer.params } : undefined }, mods: Object.fromEntries([...mods].filter(([k]) => !k.includes('/') || k.startsWith(scenes[idx] + '/')).map(([k, m]) => [k, { ...m }])) });
+const snapshot = () => ({ app: 'chladni', words: { ...words }, trans: +$('trans').value, milk: milkName || undefined, scene: scenes[idx], params: baseParams(), look: base(), style: $('style').value, timeline: tl.dump(), palette: { ...palette }, fx: fxState(), layer: { ...layer, params: gfx.layer ? { ...gfx.layer.params } : undefined }, mods: Object.fromEntries([...mods].filter(([k]) => !k.includes('/') || k.startsWith(scenes[idx] + '/')).map(([k, m]) => [k, { ...m }])) });
 const listPresets = sel => { const g = (label, o) => { const e = document.createElement('optgroup'); e.label = label; for (const n of Object.keys(o).sort()) e.append(new Option(n, label[0] + n)); return e; }; $('presets').replaceChildren(new Option('Load a preset…', ''), g('Mine', mine), g('Server', shared)); $('presets').value = sel || ''; };
-async function applyPreset(p) { if (p?.app != 'chladni' || !p.look) return toast('That is not a preset from this app.'); for (const [k, , , , def] of GLOBALS) if (['glow', 'trails', 'lop'].includes(k) && !(k in p.look)) controls.get(k).set(def, 'load'); setChain(p.fx); for (const k in p.look) controls.get(k)?.set(p.look[k], 'load'); setMods(p.mods); store.set('mods', Object.fromEntries(mods)); setPalette(p.palette?.name || '', p.palette?.colors); setLayer(p.layer); $('style').value = p.style || 'chrome'; $('style').onchange(); tl.load(p.timeline); $('loop').value = tl.loop; tl.applied = p.scene; const i = scenes.indexOf(p.scene); if (i >= 0) await loadScene(i, p.params); else toast(`This preset needs ${p.scene}, which is not in the scenes folder.`); saveTl(); }
+async function applyPreset(p, glide = true) { if (p?.app != 'chladni' || !p.look) return toast('That is not a preset from this app.'); for (const [k, , , , def] of GLOBALS) if (['glow', 'trails', 'lop'].includes(k) && !(k in p.look)) controls.get(k).set(def, 'load'); const secs = glide ? v.morph : 0, from = { ...v }, fromP = { ...params }, fromPal = gfx.palette, same = p.scene == scenes[idx] && secs > 0; endGlide(); setChain(p.fx); for (const k in p.look) if (k != 'morph') controls.get(k)?.set(p.look[k], 'load'); setWords(p.words); if (Number.isInteger(p.trans)) setTrans(p.trans); if (p.milk) { milkName = p.milk; milk?.load(milkName, secs || 2); $('milk').value = milkName; } setMods(p.mods); store.set('mods', Object.fromEntries(mods)); setPalette(p.palette?.name || '', p.palette?.colors); setLayer(p.layer); $('style').value = p.style || 'chrome'; $('style').onchange(); tl.load(p.timeline); $('loop').value = tl.loop; tl.applied = p.scene; const i = scenes.indexOf(p.scene); if (same) for (const k in p.params || {}) controls.get(p.scene + '/' + k)?.set(p.params[k], 'load'); else if (i >= 0) await loadScene(i, p.params); else toast(`This preset needs ${p.scene}, which is not in the scenes folder.`); if (secs > 0) startGlide(secs, from, same ? fromP : null, fromPal); saveTl(); }
 const current = () => { const s = $('presets').value; return s && (s[0] == 'M' ? mine : shared)[s.slice(1)]; }; $('presets').onchange = () => { const p = current(), s = $('presets').value; if (p) { checkpoint(); applyPreset(p); $('presets').value = s; } };
 $('savePreset').onclick = () => { const n = $('presetName').value.trim(); if (!n) { $('presetName').focus(); return toast('Give the preset a name first.', 3000); } mine[n] = snapshot(); store.set('presets', mine); listPresets('M' + n); $('presetName').value = ''; toast(`Saved ${n}.`, 2000); };
 $('delPreset').onclick = () => { const s = $('presets').value; if (s[0] != 'M') return toast('Choose one of your own presets first.', 3000); if (confirm(`Delete ${s.slice(1)}?`)) { delete mine[s.slice(1)]; store.set('presets', mine); listPresets(); } };
 $('exportPreset').onclick = () => { const n = ($('presets').value.slice(1) || 'look').replace(/[^\w -]/g, ''), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot(), null, 1)], { type: 'application/json' })); a.download = n + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); };
 $('importPreset').onclick = () => $('presetFile').click(); $('presetFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const p = JSON.parse(await f.text()); await applyPreset(p); if (p.app == 'chladni') { const n = f.name.replace(/\.json$/, ''); mine[n] = p; store.set('presets', mine); listPresets('M' + n); } } catch { toast('That file is not a readable preset.'); } };
-$('resetLook').onclick = () => { checkpoint(); for (const [id, , , , def] of [...GLOBALS, ...MODEL]) controls.get(id).set(def, 'load'); setMods({}); store.set('mods', {}); setPalette(''); setLayer(null); setChain(null); };
+$('resetLook').onclick = () => { checkpoint(); for (const [id, , , , def] of [...GLOBALS, ...MODEL]) controls.get(id).set(def, 'load'); setMods({}); store.set('mods', {}); setPalette(''); setLayer(null); setChain(null); setWords(null); setTrans(0); };
 
 // Undo: a snapshot is taken just before each change made by hand
 const past = []; let undoing = false;
 function checkpoint() { if (idx < 0 || undoing) return; const s = JSON.stringify(snapshot()); if (past.at(-1) != s) past.push(s); if (past.length > 40) past.shift(); $('undo').disabled = false; }
-async function undo() { if (undoing) return; undoing = true; try { const now = JSON.stringify(snapshot()); let s; do s = past.pop(); while (s && s == now); if (s) await applyPreset(JSON.parse(s)); else toast('Nothing to undo.', 2000); } finally { undoing = false; $('undo').disabled = !past.length; } }
+async function undo() { if (undoing) return; undoing = true; try { const now = JSON.stringify(snapshot()); let s; do s = past.pop(); while (s && s == now); if (s) await applyPreset(JSON.parse(s), false); else toast('Nothing to undo.', 2000); } finally { undoing = false; $('undo').disabled = !past.length; } }
 for (const e of ['pointerdown', 'keydown']) $('panel').addEventListener(e, x => { if (x.target.matches('input[type=range]') && !x.repeat && (e == 'pointerdown' || /^(Arrow|Page|Home|End)/.test(x.key))) checkpoint(); }, true);
 modWatch.add(when => when == 'before' ? checkpoint() : store.set('mods', Object.fromEntries(mods))); $('undo').onclick = undo; $('undo').disabled = true;
 const names = Object.keys(PALETTES), nextPalette = () => { checkpoint(); setPalette(names[(names.indexOf(palette.name) + 1) % names.length]); hud(palette.name); };
@@ -198,10 +211,64 @@ const shuffle = () => { checkpoint(); const other = names.filter(n => n != palet
 setChain(q.has('fx') ? q.get('fx').split(',').map(id => ({ id })) : store.get('fx', null)); setMods(store.get('mods', {})); { const p = q.has('palette') ? { name: names.find(n => n.toLowerCase() == q.get('palette').toLowerCase()) } : store.get('palette', {}); setPalette(p?.name || '', p?.colors); }
 listPresets(); list('presets/').then(async fs => { for (const n of fs.filter(n => n.endsWith('.json'))) try { shared[n.slice(0, -5)] = await (await fetch('presets/' + encodeURIComponent(n))).json(); } catch {} listPresets($('presets').value); if (q.has('preset')) { const p = mine[q.get('preset')] || shared[q.get('preset')]; if (p) { await sceneReady; applyPreset(p); } } }).catch(() => {});
 
+// Gliding from one preset to the next. The sliders jump to where they are going; what is drawn takes its time.
+let gliding = null;
+function startGlide(secs, from, fromP, pal) { const l = []; for (const [k] of [...GLOBALS, ...MODEL]) { const c = controls.get(k); if (!['morph', 'fade', 'scale', 'cycle'].includes(k) && from[k] != c.get()) l.push([k, from[k], c.get()]); } for (const k in fromP || {}) { const id = scenes[idx] + '/' + k, c = controls.get(id); if (c && fromP[k] != c.get()) l.push([id, fromP[k], c.get()]); } gliding = { t: 0, secs, l, at: performance.now(), pal: pal && gfx.palette && pal != gfx.palette ? [pal, gfx.palette] : null }; glideTick(0); }
+function glideTick(dt) { if (!gliding) return; const G = gliding; G.t = Math.min(1, G.t + dt / G.secs); const k = G.t * G.t * (3 - 2 * G.t); for (const [id, a, b] of G.l) { const c = controls.get(id); if (c && !mods.has(id) && c.touched < G.at) { const x = a + (b - a) * k; c.apply(c.step ? Math.round(x / c.step) * c.step : x, 'mod'); } } if (G.pal) gfx.palette = G.pal[1].map((x, i) => G.pal[0][i] + (x - G.pal[0][i]) * k); if (G.t >= 1) endGlide(); }
+function endGlide() { if (!gliding) return; const G = gliding; gliding = null; for (const [id] of G.l) { const c = controls.get(id); c?.apply(c.get(), 'mod'); } if (G.pal && palette.colors) gfx.palette = floats(palette.colors); }
+
+// Transitions, tempo and the autopilot
+function setTrans(i) { i = i >= -1 && i < TRANSITIONS.length ? i : 0; $('trans').value = i; gfx.kind = i; store.set('trans', i); }
+$('trans').append(...TRANSITIONS.map((t, i) => new Option(t, i)), new Option('Surprise me', -1)); $('trans').onchange = () => setTrans(+$('trans').value); setTrans(q.has('trans') ? +q.get('trans') : store.get('trans', 0));
+const saveDrive = () => store.set('drive', drive); for (const [id, k] of [['every', 'every'], ['scope', 'scope'], ['cut', 'cut'], ['quant', 'quant']]) { $(id).value = drive[k]; $(id).onchange = () => { drive[k] = +$(id).value; if (k == 'every' && drive.every) drive.last = drive.every; if (k == 'quant') queue = null; barCount = 0; saveDrive(); }; }
+if (q.has('auto')) { drive.every = +q.get('auto') || 8; $('every').value = drive.every; }
+$('tap').onclick = press.tap; $('bpmAuto').onclick = () => { clock.auto = !clock.auto; clock.taps = []; paintTempo(); };
+const dots = [...$('beats').children], paintTempo = () => { $('bpm').textContent = clock.locked || !clock.auto ? Math.round(clock.bpm * 10) / 10 + ' BPM' : 'Listening…'; $('bpmAuto').classList.toggle('on', clock.auto); dots.forEach((d, i) => d.classList.toggle('on', i == ((Math.floor(clock.pos) % 4) + 4) % 4)); };
+let barCount = 0, top = .2, quiet = 0, lastCut = 0, seenBeat = 0; const pickOne = l => l[Math.floor(Math.random() * l.length)];
+function surprise(cut) {
+  cutNext = cut; changed = performance.now(); if (scenes[idx] == 'milkdrop.frag' && Math.random() < .6) { cutNext = false; return nextMilk(cut ? 0 : undefined); }
+  const choice = scenes.filter((n, i) => i != idx && (gfx.has || !n.startsWith('image'))); if (!choice.length) return; const n = pickOne(choice);
+  if (drive.scope > 0 && Math.random() < .5) setPalette(pickOne(names.filter(x => x != palette.name)));
+  if (drive.scope > 1) { if (Math.random() < .35) setLayer({ name: pickOne(choice.filter(x => x != n && !x.startsWith('image') && x != 'milkdrop.frag')), blend: pickOne([0, 0, 1, 3]) }); else if (layer.name && Math.random() < .6) setLayer(null); if (Math.random() < .3) { setFx(2, { id: pickOne(Object.keys(EFFECTS)), p: { amt: .7 } }); saveFx(); } else if (fxs[2] && Math.random() < .7) { setFx(2, null); saveFx(); } }
+  loadScene(scenes.indexOf(n));
+}
+function driveTick(dt) {
+  clock.update(audio, dt); if (clock.beat) { if (!document.body.classList.contains('idle')) paintTempo(); if (queue && (drive.quant == 1 || clock.bar)) { const f = queue; queue = null; f(); } }
+  if (!source) return; const now = performance.now(), cues = tl.on && tl.cues.length; top = Math.max(audio.bass, top * Math.exp(-dt / 20), .12); if (audio.bass < top * .35) quiet += dt; else if (audio.bass > top * .65) { if (quiet > 1.5 && drive.cut && !cues && now - lastCut > 2000) { lastCut = now; press.hit(); surprise(true); } quiet = 0; }
+  if (audio.beats != seenBeat) { seenBeat = audio.beats; if (drive.cut == 2 && !cues && audio.bass > top * .8 && now - lastCut > 4 * 60000 / clock.bpm) { lastCut = now; surprise(true); } }
+  if (clock.bar && drive.every && !cues && ++barCount >= drive.every) { barCount = 0; surprise(false); }
+}
+
+// MilkDrop, drawn by Butterchurn. It is a big download, so it is only fetched when a scene needs it.
+let milk, milkName = store.get('milk', ''), milkBusy = false;
+async function startMilk() { if (milkBusy) return; milkBusy = true; try { const M = await import('./milkdrop.js'); await audio.init(); milk = new M.Milk(audio.ctx, audio.bus); $('milk').replaceChildren(...M.NAMES.map(n => new Option(n, n))); playMilk(M.NAMES.includes(milkName) ? milkName : pickOne(M.NAMES), 0); } catch (e) { toast('MilkDrop did not start: ' + e.message, 12000); } }
+function playMilk(n, blend = Math.max(.1, v.fade)) { milkName = n; milk.load(n, blend); $('milk').value = n; store.set('milk', n); }
+const nextMilk = blend => { if (!milk) return loadScene(scenes.indexOf('milkdrop.frag')); playMilk(pickOne([...$('milk').options]).value, blend); }; $('milk').onchange = () => playMilk($('milk').value); $('milkNext').onclick = () => nextMilk();
+
+// Text
+const W = new Words(); let words = null; for (const f in FONTS) $('wfont').add(new Option(f, f)); STYLES.forEach((t, i) => $('wstyle').add(new Option(t, i))); MOVES.forEach((t, i) => $('wmove').add(new Option(t, i)));
+function setWords(o) { words = { text: String(o?.text ?? '').slice(0, 2000), font: o?.font in FONTS ? o.font : 'Heavy', style: Math.min(3, o?.style | 0), move: Math.min(4, o?.move | 0), outline: !!o?.outline }; $('wtext').value = words.text; $('wfont').value = words.font; $('wstyle').value = words.style; $('wmove').value = words.move; $('woutline').checked = words.outline; gfx.wordStyle = words.style; W.key = ''; store.set('words', words); }
+const readWords = () => { words = { text: $('wtext').value.slice(0, 2000), font: $('wfont').value, style: +$('wstyle').value, move: +$('wmove').value, outline: $('woutline').checked }; gfx.wordStyle = words.style; store.set('words', words); }; $('wtext').onfocus = () => checkpoint(); $('wtext').oninput = readWords; for (const id of ['wfont', 'wstyle', 'wmove', 'woutline']) $(id).onchange = () => { checkpoint(); readWords(); };
+setWords(q.has('text') ? { ...store.get('words', {}), text: q.get('text') } : store.get('words', null));
+
+// Projection mapping and domes. This belongs to the room, not the look, so it stays out of presets.
+let map = store.get('map', null); if (!good(map)) map = { shape: 0, quads: [WHOLE()], grid: false }; const saveMap = () => store.set('map', { ...map, grid: false });
+const useMap = () => { gfx.setMap(map.shape || map.grid ? { quads: (map.shape == 1 ? map.quads : [WHOLE()]).map(inverse), dome: map.shape > 1 ? map.shape - 1 : 0, grid: map.grid } : null); $('mapShape').value = map.shape; $('pinBox').hidden = map.shape != 1; $('mapGrid').classList.toggle('on', !!map.grid); $('surface').replaceChildren(...map.quads.map((_, i) => new Option('Surface ' + (i + 1), i))); $('surface').value = pins.pick; $('addSurface').disabled = map.quads.length > 3; $('delSurface').disabled = map.quads.length < 2; if (map.shape != 1) editPins(false); if (!$('pins').hidden) pins.paint(); };
+const pins = new Handles($('pins'), () => map, done => { gfx.setMap({ quads: map.quads.map(inverse), dome: 0, grid: map.grid }); if (done) saveMap(); }), editPins = on => { $('pins').hidden = !on; $('editPins').classList.toggle('on', on); if (on) pins.paint(); };
+$('mapShape').onchange = () => { map.shape = +$('mapShape').value; useMap(); saveMap(); if (map.shape == 1) editPins(true); if (map.shape > 1) setFrame('1:1'); }; $('mapGrid').onclick = () => { map.grid = !map.grid; useMap(); }; $('editPins').onclick = () => editPins($('pins').hidden);
+$('surface').onchange = () => { pins.pick = +$('surface').value; pins.paint(); }; $('addSurface').onclick = () => { const k = map.quads.length; map.quads.push([[.3, .3], [.7, .3], [.7, .7], [.3, .7]].map(([x, y]) => [x + (k - 2) * .06, y + (k - 2) * .06])); pins.pick = k; useMap(); saveMap(); editPins(true); };
+$('delSurface').onclick = () => { map.quads.splice(pins.pick, 1); pins.pick = 0; useMap(); saveMap(); }; $('resetPins').onclick = () => { map.quads[pins.pick] = WHOLE(); useMap(); saveMap(); };
+
+// Scene browser. Pictures come with the app; your own shaders get one the first time they run.
+let thumbs = store.get('thumbs', {}), thumbAt = 0; const label = n => n.replace(/\.frag$/, '').replace(/[-_]/g, ' ').replace(/^./, c => c.toUpperCase());
+function drawGrid() { $('tiles').replaceChildren(...scenes.map((n, i) => { const b = document.createElement('button'), m = document.createElement('img'), s = document.createElement('span'); m.alt = ''; m.loading = 'lazy'; m.src = own1[n] ? thumbs[n] || 'data:,' : `thumbs/${encodeURIComponent(n.slice(0, -5))}.jpg`; s.textContent = label(n); b.append(m, s); b.dataset.i = i; b.onclick = () => { want = i; launch(() => loadScene(i)); }; return b; })); markGrid(); }
+const markGrid = () => { for (const b of $('tiles').children) { b.classList.toggle('on', +b.dataset.i == idx); b.ariaCurrent = +b.dataset.i == idx; } }, browse = on => { $('grid').hidden = !on; if (on) $('tiles').children[idx]?.scrollIntoView({ block: 'center' }); }; $('browse').onclick = () => browse($('grid').hidden); $('gridClose').onclick = () => browse(false);
+function takeThumb(now) { const n = scenes[idx]; if (!own1[n] || thumbs[n] || now - changed < 2500 || now - thumbAt < 2500) return; thumbAt = now; const c = document.createElement('canvas'); c.width = 240; c.height = 135; const a = gfx.w / gfx.h, w = a > 16 / 9 ? gfx.h * 16 / 9 : gfx.w, h = w * 9 / 16; c.getContext('2d').drawImage($('c'), (gfx.w - w) / 2, (gfx.h - h) / 2, w, h, 0, 0, 240, 135); thumbs[n] = c.toDataURL('image/jpeg', .7); store.set('thumbs', thumbs); drawGrid(); }
+
 // Output
 const FRAMES = { full: 0, '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 4 / 5 }; let still = false, box = ''; for (const k in FRAMES) $('frame').add(new Option(k == 'full' ? 'Fill the window' : k, k));
 const setFrame = k => { $('frame').value = k in FRAMES ? k : 'full'; store.set('frame', $('frame').value); }; setFrame(q.get('frame') || store.get('frame', 'full')); $('frame').onchange = () => setFrame($('frame').value); $('still').onclick = () => still = true;
-function fit() { const a = FRAMES[$('frame').value], W = innerWidth, H = innerHeight, w = a ? Math.min(W, H * a) : W, h = a ? w / a : H, css = `left:${(W - w) / 2}px;top:${(H - h) / 2}px;width:${w}px;height:${h}px`; if (css != box) $('c').style.cssText = box = css; return [w, h]; }
+function fit() { const a = FRAMES[$('frame').value], W = innerWidth, H = innerHeight, w = a ? Math.min(W, H * a) : W, h = a ? w / a : H, css = `left:${(W - w) / 2}px;top:${(H - h) / 2}px;width:${w}px;height:${h}px`; if (css != box) $('c').style.cssText = $('pins').style.cssText = box = css; return [w, h]; }
 const saveStill = () => $('c').toBlob(b => { if (!b) return toast('The picture could not be saved.'); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `chladni-${Date.now()}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); hud('Still saved'); });
 const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); $('full').onclick = full;
 $('pop').onclick = () => {
@@ -224,22 +291,24 @@ for (const e of ['pointermove', 'pointerdown', 'focusin']) addEventListener(e, w
 const hide = h => { pinned = h; document.body.classList.toggle('idle', h); seen = performance.now(); };
 $('helpOpen').onclick = () => $('help').showModal(); $('hide').onclick = () => { hide(true); toast('Press H or tap the picture to bring the panel back.', 3000); }; document.addEventListener('click', e => { if (pinned && (e.target == $('c') || e.target == document.body || e.target == document.documentElement)) hide(false); });
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() == 'z' && !e.shiftKey && !e.target.matches('input:not([type=range]),textarea')) { e.preventDefault(); return undo(); } if (e.target.matches('input:not([type=range]),select,textarea') || e.target.matches('input') && /^arrow/i.test(e.key) || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
-  if (k == 'arrowright') step(1); else if (k == 'arrowleft') step(-1); else if (k == 'f') full(); else if (k == 'h') hide(!pinned); else if (k == 't') showTl($('timeline').hidden); else if (k == 'r') { texts.delete(scenes[idx]); loadScene(idx); } else if (k == '?') $('help').showModal(); else if (k == 'b') press.hit(); else if (k == 'x') shuffle(); else if (k == 'p') nextPalette(); else if (k == 's') still = true; else if (k == 'u') undo(); else if (k == ' ' && !e.target.matches('button')) { e.preventDefault(); toggle(); } });
-$('prev').onclick = () => midi.learning ? midi.pick('a:prev', 'previous scene') : step(-1); $('next').onclick = () => midi.learning ? midi.pick('a:next', 'next scene') : step(1); $('scene').onchange = e => loadScene(+e.target.value);
+  if (k == 'arrowright') step(1); else if (k == 'arrowleft') step(-1); else if (k == 'f') full(); else if (k == 'h') hide(!pinned); else if (k == 't') showTl($('timeline').hidden); else if (k == 'r') { texts.delete(scenes[idx]); loadScene(idx); } else if (k == '?') $('help').showModal(); else if (k == 'b') press.hit(); else if (k == 'x') shuffle(); else if (k == 'p') nextPalette(); else if (k == 's') still = true; else if (k == 'u') undo(); else if (k == 'g') browse($('grid').hidden); else if (k == 'escape') { browse(false); editPins(false); } else if (k == 'a') press.auto(); else if (k == 'm') press.tap(); else if (k == 'n') press.milk(); else if (/^[1-8]$/.test(k)) nth(+k); else if (k == ' ' && !e.target.matches('button')) { e.preventDefault(); toggle(); } });
+$('prev').onclick = () => midi.learning ? midi.pick('a:prev', 'previous scene') : step(-1); $('next').onclick = () => midi.learning ? midi.pick('a:next', 'next scene') : step(1); $('scene').onchange = e => { const i = want = +e.target.value; launch(() => loadScene(i)); };
 
-window.chladni = { audio, gfx, v, fxs, setChain, tl, midi, controls }; // handy from the console
+useMap(); window.chladni = { clock, drive, surprise, applyPreset, snapshot, setWords, step, get milk() { return milk; }, get map() { return map; }, useMap, audio, gfx, v, fxs, setChain, tl, midi, controls }; // handy from the console
 let last = performance.now(); const bars = [...$('meter').children];
 function frame(now) {
   requestAnimationFrame(frame); const dt = Math.min(.1, Math.max(.001, (now - last) / 1000)); last = now;
-  audio.gain = v.gain; audio.release = v.release; audio.update(dt); tl.tick(!$('timeline').hidden && !document.body.classList.contains('idle')); modulate(audio);
-  const s = Math.min(devicePixelRatio, 2) * v.scale; const [fw, fh] = fit(); gfx.resize(fw * s, fh * s); const gt = gfx.frozen ? 1e-5 : dt; if (model && gfx.media == model.canvas && !gfx.frozen) model.draw(audio, dt, v, gfx.w, gfx.h); gfx.draw(audio, gt, v, params); if (still) { still = false; saveStill(); }
+  audio.gain = v.gain; audio.release = v.release; audio.update(dt); driveTick(dt); tl.tick(!$('timeline').hidden && !document.body.classList.contains('idle')); modulate(audio); glideTick(dt);
+  if (gfx.usesMilk) { if (!milk) startMilk(); else if (!gfx.frozen) { milk.draw(gfx.w, gfx.h); gfx.setMilk(milk.canvas); } }
+  if (!words.text.trim() || !(v.topa > 0)) gfx.setWords(null); else if (W.draw(words, v.tsize, clock, audio.bass, gfx.w / gfx.h) || !gfx.words) gfx.setWords(W.canvas);
+  const s = Math.min(devicePixelRatio, 2) * v.scale; const [fw, fh] = fit(); gfx.resize(fw * s, fh * s); const gt = gfx.frozen ? 1e-5 : dt; if (model && gfx.media == model.canvas && !gfx.frozen) model.draw(audio, dt, v, gfx.w, gfx.h); gfx.draw(audio, gt, v, params); if (still) { still = false; saveStill(); } takeThumb(now);
   gfx.hitv *= Math.exp(-dt * 5); gfx.black += ((gfx.blackout ? 1 : 0) - gfx.black) * Math.min(1, dt * 14);
   [audio.bass, audio.mid, audio.high, audio.beat].forEach((x, i) => bars[i].style.transform = `scaleX(${Math.min(1, x)})`);
   if (source && !pinned && now - seen > 4000 && !tl.armed && !document.activeElement?.matches('input:not([type=range]),select')) document.body.classList.add('idle');
   if (v.cycle > 0 && !(tl.on && tl.cues.length) && scenes.length > 1 && now - changed > v.cycle * 1000) { changed = now; step(1); }
 }
 try {
-  scenes = (await list('scenes/')).filter(n => n.endsWith('.frag')).sort(); if (!scenes.length) throw Error('no .frag files in the scenes folder');
+  scenes = (await list('scenes/')).filter(n => n.endsWith('.frag')).sort(); if (!scenes.length) throw Error('no .frag files in the scenes folder'); scenes = [...new Set([...scenes, ...Object.keys(BUILT)])].sort();
   scenes.push(...Object.keys(own1).filter(n => !scenes.includes(n)).sort()); fillScenes(); if (!q.has('preset')) setLayer(q.has('layer') ? { name: scenes.includes(q.get('layer') + '.frag') ? q.get('layer') + '.frag' : '', blend: 0 } : store.get('layer', null));
   await loadScene(Math.max(0, scenes.indexOf(q.has('scene') ? q.get('scene') + '.frag' : store.get('last', 'orb.frag'))));
   ok(); (async () => { for (const n of scenes) try { const s = texts.get(n) ?? await fetchScene(n); await gfx.warm(s, parse(s).params); } catch {} })();
