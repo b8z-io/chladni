@@ -73,13 +73,25 @@ uniform sampler2D uA,uG; uniform float uHit,uFlash,uBright,uGlow;
 void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=texture(uA,u).rgb+texture(uG,u).rgb*uGlow*(1.+uBeat*.6);
   c*=uBright*(1.+uFlash*(uBeat*.9+uHit*4.)); c=1.-exp(-c*1.35);
   _o=vec4(c+(hash(gl_FragCoord.xy+fract(uTime))-.5)/255.,1);}`;
+// One clip layer over what is below it. Media is fitted to the frame; a scene already fills it. Most blends work on finished colours, so they look the way they do elsewhere.
+const CLIP = `
+uniform sampler2D uA,uC; uniform float uOp,uMode,uFit,uAspect,uIsScene,uKey;
+vec3 on(vec3 c){return 1.-exp(-c*1.35);} vec3 off(vec3 c){return -log(1.-clamp(c,0.,.985))/1.35;}
+void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 b=texture(uA,u).rgb,c;float a=1.,asp=uRes.x/uRes.y;
+  if(uIsScene>.5)c=texture(uC,u).rgb;
+  else{vec2 q=u-.5;bool wide=uAspect>asp;if(wide==(uFit<.5))q.y*=uAspect/asp;else q.x*=asp/uAspect;q+=.5;vec4 t=texture(uC,vec2(q.x,1.-q.y));a=t.a*step(0.,q.x)*step(q.x,1.)*step(0.,q.y)*step(q.y,1.);c=off(t.rgb);}
+  vec3 f=on(c),g=on(b);if(uKey>0.)a*=smoothstep(uKey*.7,uKey*.7+.12,max(f.r,max(f.g,f.b)));
+  vec3 r=uMode<.5?c:uMode<1.5?b+c:uMode<2.5?off(1.-(1.-g)*(1.-f)):uMode<3.5?off(g*f):uMode<4.5?off(abs(g-f)):uMode<5.5?max(b,c):b*dot(f,vec3(.3,.59,.11));
+  if(uMode>5.5)a=1.; _o=vec4(mix(b,r,a*uOp),1);}`;
+export const CLIP_BLENDS = ['Normal', 'Add', 'Screen', 'Multiply', 'Difference', 'Lighten', 'Mask'];
 // Projection mapping and domes: the very last pass.
 const MAP = `
-uniform sampler2D uA; uniform mat3 uH[4]; uniform float uN,uDome,uGrid,uBlack;
-vec3 pic(vec2 s){if(uGrid<.5)return texture(uA,s).rgb; vec2 g=abs(fract(s*vec2(16,9))-.5),e=abs(s-.5);float l=max(step(.47,max(g.x,g.y)),step(.492,max(e.x,e.y)));float r=length((s-.5)*vec2(16,9)/9.);l=max(l,smoothstep(.008,.002,abs(r-.4)));l=max(l,smoothstep(.004,.001,abs(s.x-s.y)));return mix(vec3(s*.35,.25),vec3(1),l);}
+uniform sampler2D uA,uQ0,uQ1,uQ2,uQ3,uMaskT; uniform mat3 uH[4]; uniform float uN,uDome,uGrid,uBlack,uF0,uF1,uF2,uF3,uMasked;
+vec3 pic(vec2 s,int i){if(uGrid<.5)return i==1?texture(uQ1,s).rgb:i==2?texture(uQ2,s).rgb:i==3?texture(uQ3,s).rgb:texture(uQ0,s).rgb; vec2 g=abs(fract(s*vec2(16,9))-.5),e=abs(s-.5);float l=max(step(.47,max(g.x,g.y)),step(.492,max(e.x,e.y)));float r=length((s-.5)*vec2(16,9)/9.);l=max(l,smoothstep(.008,.002,abs(r-.4)));l=max(l,smoothstep(.004,.001,abs(s.x-s.y)));return mix(vec3(s*.35,.25),vec3(1),l);}
 void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=vec3(0);
-  if(uDome>.5){vec2 p=(gl_FragCoord.xy*2.-uRes)/min(uRes.x,uRes.y);float r=length(p);vec2 s=uDome<1.5?p*.5+.5:vec2(abs(atan(p.x,-p.y))/PI,1.-r);c=pic(clamp(s,0.,1.))*smoothstep(1.,.995,r);}
-  else for(int i=0;i<4;i++){if(float(i)>=uN)break;vec3 q=uH[i]*vec3(u,1);vec2 s=q.xy/q.z;if(q.z>0.&&s==clamp(s,0.,1.))c=pic(s);}
+  if(uDome>.5){vec2 p=(gl_FragCoord.xy*2.-uRes)/min(uRes.x,uRes.y);float r=length(p);vec2 s=uDome<1.5?p*.5+.5:vec2(abs(atan(p.x,-p.y))/PI,1.-r);c=pic(clamp(s,0.,1.),0)*smoothstep(1.,.995,r);}
+  else for(int i=0;i<4;i++){if(float(i)>=uN)break;vec3 q=uH[i]*vec3(u,1);vec2 s=q.xy/q.z;if(q.z>0.&&s==clamp(s,0.,1.)){float f=i==0?uF0:i==1?uF1:i==2?uF2:uF3;vec2 e=min(s,1.-s);float k=f>0.?smoothstep(0.,f*.5,e.x)*smoothstep(0.,f*.5,e.y):1.;c=mix(c,pic(s,i),k);}}
+  if(uMasked>.5)c*=texture(uMaskT,vec2(u.x,1.-u.y)).r;
   _o=vec4(c*(1.-uBlack)+(hash(gl_FragCoord.xy+fract(uTime))-.5)/255.,1);}`;
 // Particles: every position is worked out from the particle's number, so there is nothing to store and they never clump.
 const SWARMV = `
@@ -137,7 +149,7 @@ export class Gfx {
     this.img = this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4));
     this.toyT = this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.texImage2D(g.TEXTURE_2D, 0, g.R8, N, 2, 0, g.RED, g.UNSIGNED_BYTE, new Uint8Array(N * 2));
     this.noiseT = this.tex(g.LINEAR, g.REPEAT); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT); const nz = new Uint8Array(262144); for (let o = 0; o < nz.length; o += 65536) crypto.getRandomValues(nz.subarray(o, o + 65536)); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 256, 256, 0, g.RGBA, g.UNSIGNED_BYTE, nz);
-    this.aspect = 1; this.has = 0; this.mix = 1; this.black = 0; this.hitv = 0; this.jobs = new Map(); this.post = this.compile(HEAD + POST); [this.comp, this.blur, this.final] = [COMP, BLUR, FINAL].map(s => this.compile(HEAD + s)); this.palette = null; this.chain = [null, null, null]; this.chainT = null; this.layer = null; this.mirror = 0; this.kind = 0; this.seed = 0; this.map = null; this.words = null; this.resize(2, 2);
+    this.aspect = 1; this.has = 0; this.mix = 1; this.black = 0; this.hitv = 0; this.jobs = new Map(); this.post = this.compile(HEAD + POST); [this.comp, this.blur, this.final] = [COMP, BLUR, FINAL].map(s => this.compile(HEAD + s)); this.palette = null; this.chain = [null, null, null]; this.chainT = null; this.layer = null; this.mirror = 0; this.kind = 0; this.seed = 0; this.map = null; this.words = null; this.clips = [null, null, null]; this.clipP = this.begin(HEAD + CLIP); this.resize(2, 2);
   }
   tex(f, w) { const g = this.g, t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); for (const [k, v] of [[g.TEXTURE_MIN_FILTER, f], [g.TEXTURE_MAG_FILTER, f], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, w]]) g.texParameteri(g.TEXTURE_2D, k, v); return t; }
   data(w, h) { const g = this.g, t = this.tex(g.LINEAR, h > 1 ? g.REPEAT : g.CLAMP_TO_EDGE); g.texImage2D(g.TEXTURE_2D, 0, g.R16F, w, h, 0, g.RED, g.FLOAT, new Float32Array(w * h)); return t; }
@@ -177,11 +189,17 @@ export class Gfx {
     if (id) this.out ??= this.compile(HEAD + OUT); if (!this.chain.some(Boolean) && !this.map) { this.free(...(this.chainT || [])); this.chainT = null; }
   }
   // map: { quads: [column-major 3x3, ...], dome: 0|1|2, grid: 0|1 } or null
-  setMap(m) { this.map = m; if (m) { this.mapP ??= this.compile(HEAD + MAP); this.mapH = new Float32Array(36); m.quads.forEach((q, i) => this.mapH.set(q, i * 9)); } else if (!this.chain.some(Boolean)) { this.free(...(this.chainT || [])); this.chainT = null; } }
+  setMap(m) { this.map = m; if (m) { this.mapP ??= this.compile(HEAD + MAP); this.mapH = new Float32Array(36); m.quads.forEach((q, i) => this.mapH.set(q, i * 9)); if (!m.src?.some(Boolean)) { this.free(...(this.soloT || [])); this.soloT = null; } } else if (!this.chain.some(Boolean)) { this.free(...(this.chainT || [])); this.chainT = null; } }
   setWords(canvas) { const g = this.g; if (!canvas) { this.words = null; return; } this.wordT ??= this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.bindTexture(g.TEXTURE_2D, this.wordT); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, canvas); this.words = true; }
   setMilk(canvas) { const g = this.g; this.milkT ??= this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.bindTexture(g.TEXTURE_2D, this.milkT); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, canvas); }
-  get usesMilk() { return !!(this.scene?.u.uMilk || this.layer?.scene.u.uMilk); }
-  layerTargets() { const w = Math.max(2, this.w >> 1), h = Math.max(2, this.h >> 1), o = { a: this.target(w, h), b: this.target(w, h) }; this.clear(o.a); return o; }
+  get usesMilk() { return !!(this.scene?.u.uMilk || this.layer?.scene.u.uMilk || this.clips.some(l => l?.slots.some(s => s.scene?.u.uMilk))); }
+  // Clip layers: clips[i] = { op, blend, slots: [{ k: how far faded in, fit, key, scene | el, ... }] }, oldest slot first
+  clipScene(src, m, params) { const scene = this.finish(this.job(src, m.params)); this.swarm(scene, src); return { scene, channels: m.channels, params, ...this.layerTargets() }; }
+  clipMedia(el) { return { el, tex: this.tex(this.g.LINEAR, this.g.CLAMP_TO_EDGE), fresh: true }; }
+  freeSlot(s) { if (s.tex) this.g.deleteTexture(s.tex); this.free(s.a, s.b); }
+  get clipsOn() { return this.clips.some(l => l && l.op > 0 && l.slots.some(s => s.k > 0)); }
+  setMask(canvas) { const g = this.g; if (!canvas) { this.masked = false; return; } this.maskT ??= this.tex(g.LINEAR, g.CLAMP_TO_EDGE); g.bindTexture(g.TEXTURE_2D, this.maskT); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, canvas); this.masked = true; }
+  layerTargets(W = this.w, H = this.h) { const w = Math.max(2, W >> 1), h = Math.max(2, H >> 1), o = { a: this.target(w, h), b: this.target(w, h) }; this.clear(o.a); return o; }
   free(...l) { for (const x of l) if (x) { this.g.deleteTexture(x.t); this.g.deleteFramebuffer(x.f); } }
   target(w = this.w, h = this.h) { const g = this.g, t = this.tex(g.LINEAR, g.CLAMP_TO_EDGE), f = g.createFramebuffer();
     this.half ? g.texImage2D(g.TEXTURE_2D, 0, g.RGBA16F, w, h, 0, g.RGBA, g.HALF_FLOAT, null) : g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
@@ -189,7 +207,7 @@ export class Gfx {
   clear(x) { const g = this.g; g.bindFramebuffer(g.FRAMEBUFFER, x.f); g.clearColor(0, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); }
   resize(w, h) {
     w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h)); if (w == this.w && h == this.h) return;
-    this.free(this.cur, this.from, this.spare, ...(this.fx || []), this.layer?.a, this.layer?.b, ...(this.chainT || []), ...this.chain.flatMap(c => c ? [c.a, c.b] : [])); this.fx = this.chainT = null; for (const c of this.chain) if (c) c.a = c.b = null;
+    this.free(this.cur, this.from, this.spare, ...(this.fx || []), this.layer?.a, this.layer?.b, ...(this.chainT || []), ...(this.mixT || []), ...(this.soloT || []), ...this.chain.flatMap(c => c ? [c.a, c.b] : [])); this.mixT = this.soloT = null; for (const l of this.clips) for (const s of l?.slots || []) if (s.a) { this.free(s.a, s.b); Object.assign(s, this.layerTargets(Math.round(w), Math.round(h))); } this.fx = this.chainT = null; for (const c of this.chain) if (c) c.a = c.b = null;
     this.w = this.canvas.width = w; this.h = this.canvas.height = h; this.cur = this.target(); this.from = this.target(); this.spare = this.target(); this.mix = 1; if (this.layer) Object.assign(this.layer, this.layerTargets());
   }
   setImage(el) { this.media = el; this.has = el ? 1 : 0; this.dirty = !!el; if (el) this.aspect = (el.videoWidth || el.naturalWidth || el.width) / (el.videoHeight || el.naturalHeight || el.height) || 1; }
@@ -212,6 +230,9 @@ export class Gfx {
     return { uC0: ch[0][0], uC1: ch[1][0], uC2: ch[2][0], uC3: ch[3][0], uSpec: this.specT, uWave: this.waveT, uHist: this.histT, uPrev: prev, uImage: this.img, uMilk: this.milkT || this.img }; };
     const points = (fbo, params, w, h) => { const P = this.swarmP; g.useProgram(P.p); g.bindFramebuffer(g.FRAMEBUFFER, fbo); g.viewport(0, 0, w, h); Object.entries({ ...all, ...params }).forEach(([k, x]) => P.u[k] && g.uniform1f(P.u[k], x)); if (P.u.uRes) g.uniform2f(P.u.uRes, w, h); if (this.palette && P.u['uPal[0]']) g.uniform3fv(P.u['uPal[0]'], this.palette);
       let i = 0; for (const [k, t] of [['uSpec', this.specT], ['uHist', this.histT]]) if (P.u[k]) { g.activeTexture(g.TEXTURE0 + i); g.bindTexture(g.TEXTURE_2D, t); g.uniform1i(P.u[k], i++); } g.activeTexture(g.TEXTURE0); g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE); g.drawArrays(g.POINTS, 0, Math.round(params.amount * 1000)); g.disable(g.BLEND); };
+    const stack = (l, from, to) => { let a = from, b = to; for (const s of l.slots) { if (!(s.k > 0)) continue; const tex = s.scene ? s.a.t : s.tex; pass(this.finish(this.clipP), b.f, { uA: a.t, uC: tex }, { uOp: l.op * s.k, uMode: l.blend, uFit: s.fit ? 1 : 0, uAspect: s.aspect || 1, uIsScene: s.scene ? 1 : 0, uKey: s.key || 0 }); a = b; b = this.mixT.find(x => x !== a); } return a; }; // never draws back over the picture it was handed, which trails still need
+    // What a surface shows when it is not showing everything: 1 the scene alone, 2 to 4 a clip layer alone.
+    const solo = n => { if (!n) return null; this.soloT ??= []; const out = this.soloT[n] ??= this.target(); if (n == 1) pass(this.post, out.f, { uA: this.cur.t, uB: this.from.t }, { uBright: v.bright }); else { this.mixT ??= [this.target(), this.target()]; this.clear(this.mixT[0]); const l = this.clips[n - 2], r = l ? stack({ ...l, blend: 0 }, ...this.mixT) : this.mixT[0]; pass(this.final, out.f, { uA: r.t, uG: r.t }, { uGlow: 0, uBright: v.bright }); } return out.t; };
     // With effects on, the picture goes to a texture first and blackout waits until the end.
     const chain = this.chain.filter(c => c && c.p.amt > 0), late = chain.length || this.map; if (late) this.chainT ??= [this.target(), this.target()];
     const base = late ? this.chainT[0].f : null, bright = late ? { uBright: v.bright } : {};
@@ -222,19 +243,21 @@ export class Gfx {
         const { amt, ...p } = c.p, to = own ? c.b : spare; pass(c.prog, to.f, { uA: now.t, uOwn: own ? c.a.t : now.t }, { ...p, uStrength: amt, uFresh: fresh ? 1 : 0 });
         if (own) [c.a, c.b] = [c.b, c.a]; else spare = now === this.chainT[0] || now === this.chainT[1] ? now : this.chainT.find(x => x !== to); now = to;
       }
-      this.map ? pass(this.mapP, null, { uA: now.t }, { uBlack: this.black, uN: this.map.quads.length, uDome: this.map.dome || 0, uGrid: this.map.grid ? 1 : 0 }) : pass(this.out ??= this.compile(HEAD + OUT), null, { uA: now.t }, { uBlack: this.black });
+      this.map ? pass(this.mapP, null, { uA: now.t, ...Object.fromEntries([0, 1, 2, 3].map(i => ['uQ' + i, solo(this.map.src?.[i]) || now.t])), uMaskT: this.maskT || this.img }, { ...Object.fromEntries([0, 1, 2, 3].map(i => ['uF' + i, this.map.feather?.[i] || 0])), uMasked: this.masked ? 1 : 0, uBlack: this.black, uN: this.map.quads.length, uDome: this.map.dome || 0, uGrid: this.map.grid ? 1 : 0 }) : pass(this.out ??= this.compile(HEAD + OUT), null, { uA: now.t }, { uBlack: this.black });
     };
     const L = this.layer, on = L && v.lop > 0;
     if (!this.frozen) {
       pass(this.scene, this.spare.f, channel(this.channels, this.scene, this.cur.t, this.w, this.h), params); if (this.scene.swarm) points(this.spare.f, params, this.w, this.h); [this.cur, this.spare] = [this.spare, this.cur];
       if (on) { pass(L.scene, L.b.f, channel(L.channels, L.scene, L.a.t, L.a.w, L.a.h), L.params, L.a.w, L.a.h); if (L.scene.swarm) points(L.b.f, L.params, L.a.w, L.a.h); [L.a, L.b] = [L.b, L.a]; }
+      for (const l of this.clips) for (const s of l?.slots || []) { if (s.scene) { pass(s.scene, s.b.f, channel(s.channels, s.scene, s.a.t, s.a.w, s.a.h), s.params, s.a.w, s.a.h); if (s.scene.swarm) points(s.b.f, s.params, s.a.w, s.a.h); [s.a, s.b] = [s.b, s.a]; } else { const e = s.el; if (s.fresh || e.videoWidth && e.readyState > 1) { g.bindTexture(g.TEXTURE_2D, s.tex); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, e); s.aspect = (e.videoWidth || e.naturalWidth) / (e.videoHeight || e.naturalHeight) || 1; s.fresh = false; } } }
     }
     const text = this.words ? v.topa : 0, kind = this.mix < 1 ? this.now || 0 : 0;
-    if (!on && !(v.trails > 0) && !(v.glow > 0) && !text && !kind) { this.free(...(this.fx || [])); this.fx = null; pass(this.post, base, { uA: this.cur.t, uB: this.from.t }, bright); return effects(); }
+    if (!on && !(v.trails > 0) && !(v.glow > 0) && !text && !kind && !this.clipsOn) { this.free(...(this.fx || [])); this.fx = null; pass(this.post, base, { uA: this.cur.t, uB: this.from.t }, bright); return effects(); }
     if (!this.fx) { const w = Math.max(2, this.w >> 2), h = Math.max(2, this.h >> 2); this.fx = [this.target(), this.target(), this.target(w, h), this.target(w, h)]; this.fx.forEach(x => this.clear(x)); }
     const [acc, next, g1, g2] = this.fx;
-    pass(this.comp, next.f, { uA: this.cur.t, uB: this.from.t, uL: on ? L.a.t : this.img, uAcc: acc.t, uT: this.wordT || this.img }, { uKind: kind, uSeed: this.seed, uText: text, uTStyle: this.wordStyle || 0, uLayer: on ? v.lop : 0, uBlend: this.blend || 0, uKeep: v.trails > 0 ? Math.pow(.7 + .29 * v.trails, dt * 60) : 0 }); this.fx[0] = next; this.fx[1] = acc;
-    if (v.glow > 0) { pass(this.blur, g1.f, { uA: next.t }, { uDirX: 1.4, uDirY: 0, uCut: .25 }, g1.w, g1.h); pass(this.blur, g2.f, { uA: g1.t }, { uDirX: 0, uDirY: 1.4, uCut: 0 }, g1.w, g1.h); }
-    pass(this.final, base, { uA: next.t, uG: g2.t }, { uGlow: v.glow * 1.6, ...bright }); effects();
+    pass(this.comp, next.f, { uA: this.cur.t, uB: this.from.t, uL: on ? L.a.t : this.img, uAcc: acc.t, uT: this.wordT || this.img }, { uKind: kind, uSeed: this.seed, uText: text, uTStyle: this.wordStyle || 0, uLayer: on ? v.lop : 0, uBlend: this.blend || 0, uKeep: v.trails > 0 ? Math.pow(.7 + .29 * v.trails, dt * 60) : 0 }); this.fx[0] = next; this.fx[1] = acc; let top = next;
+    if (this.clipsOn) { this.mixT ??= [this.target(), this.target()]; for (const l of this.clips) if (l && l.op > 0) top = stack(l, top, this.mixT.find(x => x !== top)); }
+    if (v.glow > 0) { pass(this.blur, g1.f, { uA: top.t }, { uDirX: 1.4, uDirY: 0, uCut: .25 }, g1.w, g1.h); pass(this.blur, g2.f, { uA: g1.t }, { uDirX: 0, uDirY: 1.4, uCut: 0 }, g1.w, g1.h); }
+    pass(this.final, base, { uA: top.t, uG: g2.t }, { uGlow: v.glow * 1.6, ...bright }); effects();
   }
 }
