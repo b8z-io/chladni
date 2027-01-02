@@ -1,6 +1,6 @@
 # Maintainer: b8z-io
 pkgname=chladni
-pkgver=2.4.0
+pkgver=2.6.0
 pkgrel=1
 pkgdesc="Audio-reactive visualiser, as a desktop app and a VST3 plugin"
 arch=('aarch64' 'x86_64')

@@ -1,10 +1,10 @@
 # Chladni
 
-Self-hosted, audio-reactive visuals in the browser. Static files behind nginx: no backend, no build step, no outside requests. Audio is analysed in the browser and never uploaded. The name is a placeholder.
+Self-hosted, audio-reactive visuals in the browser. Static files behind nginx: no build step and no outside requests. An optional small helper adds phone control, OSC and lights. Audio is analysed in the browser and never uploaded. The name is a placeholder.
 
 ![Chladni in the browser: the Caverns scene with the control panel open](docs/images/web-app.jpg)
 
-Nine of the 34 scenes:
+Nine of the 36 scenes:
 
 <table>
 <tr>
@@ -52,6 +52,65 @@ Press **Connect MIDI** in the Control section. An LPD8 is recognised by name. If
 
 Change any of them under **LPD8 knobs and pads**. Keep the LPD8's pads in note mode. Momentary and toggle pads both work; toggle is detected after the first slow pair of presses. Beat hit is a kick you play by hand: it zooms and flashes the picture. **Pick-up** stops a value jumping when a preset has moved it: turn the knob to where the value is and it takes over. For other controllers use **MIDI learn**. Close other apps using the controller on Windows, because many drivers allow only one at a time.
 
+## Playing it live
+
+![The scene browser beside the tempo, autopilot, transition and text controls](docs/images/browse.jpg)
+
+- **Browse all** (G) shows every scene as a picture. Keys 1 to 8 load presets.
+- **Tempo** is found from the beat, or press **Tap tempo** (M). Scene and preset changes can wait for the next beat or bar, and **∿** can make a slider follow a wave, ramp, pulse or random step in time.
+- **Autopilot** (A) picks something new every few bars: scenes, palettes, or layers and effects too. **Hard cuts** jump when the bass drops back in, or on big hits.
+- **Transition** has 12 styles, from a plain fade to plasma, snail, blocks, zoom and glitch.
+- **Glide between presets** moves every slider from one look to the next over up to 16 seconds.
+- **Text** puts words over the picture: scrolling, one word per beat, or as a window the picture shows through.
+
+## Clips and layers
+
+![The clip grid, with three layers of eight clips](docs/images/clips.jpg)
+
+Press C for a grid of 3 layers by 8 columns, in 4 decks. A square can hold a video, a picture or another scene. Click one to play it, or a number at the top (Shift+1 to 8) for the whole column. Starts wait for the next beat or bar if you have set that under Tempo.
+
+- Drop files on a square, or click an empty one. Right-click or long-press to change a clip.
+- Each layer has an opacity slider, which can follow the music, and a blend: Normal, Add, Screen, Multiply, Difference, Lighten or Mask. **Mask** shows what is below only where this layer is bright.
+- A video can loop, play once, or stretch to last a set number of beats.
+- **LPD8 pads play columns** turns the eight pads into clip launchers.
+
+Files you add stay in that browser. Files in the media folder work everywhere.
+
+## Phone remote, OSC and lights
+
+![The phone remote: an XY pad, scenes, clips and sliders](docs/images/remote.jpg)
+
+`docker compose up -d` also starts a small helper, `link`. On the computer showing the visuals, press **Switch on** under Phone, OSC and lights, then open `/remote.html` on a phone.
+
+Anyone who can open that page can control the visuals. To stop that, set `LINK_KEY` in `.env`, give the display the same key, and open `/remote.html#key=...` on the phone. OSC has no password, so keep its port on a network you trust.
+
+**OSC in** arrives on UDP port 9000, for TouchOSC, Medialon, QLab and the like:
+
+| Address | Value |
+|---|---|
+| `/chladni/set/hue` | 0 to 1. Any slider: `bright`, `speed`, `clip1:op`. `p0` and `p1` are the scene's own first two |
+| `/chladni/scene` | A name (`tunnel`) or a number from 1 |
+| `/chladni/preset` | A name, or a number from 1 |
+| `/chladni/column/3`, `/chladni/clip/1/3` | 1 to play a column, or a layer and column |
+| `/chladni/action/black` | 1 on, 0 off. Also `next prev hit tap shuffle palette freeze auto clipstop stop1` |
+| `/chladni/text`, `/chladni/bpm` | Words, or 50 to 220 |
+
+**OSC out** goes to `OSC_OUT`: `/chladni/beat`, `/chladni/bar`, `/chladni/scene` and `/chladni/levels` (bass, middle, treble).
+
+**Lights**: set `ARTNET` to your node's address. The picture is shrunk to the number of lamps you choose, left to right then down, three channels (RGB) each, and sent as Art-Net about 30 times a second.
+
+## MilkDrop and Swarm
+
+![Swarm as a galaxy of particles](docs/images/swarm.jpg)
+
+**MilkDrop** is a scene that plays several hundred classic presets through [Butterchurn](https://github.com/jberg/butterchurn). Press N for another. Each preset is named after the people who made it. It is a 2.5 MB download, fetched the first time you open it. **Swarm** draws up to 400,000 particles. Both work as a second scene and with every effect.
+
+## Projection mapping and domes
+
+![Three surfaces, each showing something different, with a masked window](docs/images/mapping.jpg)
+
+**Pin to surfaces** fits the picture to up to four flat surfaces: drag the corners until the test pattern lines up, and use the arrow keys for the last pixel. Each surface can show the whole picture, the scene only, or one clip layer, with a soft edge. **Draw a mask** blacks out a window, a door or anything else you click round. The **Dome** shapes make a square dome picture. Mapping stays with the browser, not the preset, because it belongs to the room.
+
 ## Timeline
 
 ![The timeline, with scene cues and four automation lanes](docs/images/timeline.jpg)
@@ -88,7 +147,7 @@ GLB, GLTF, FBX, OBJ, STL and PLY, as chrome, shards, hologram, dust or the origi
 
 `?source=mic&ui=0&scene=tunnel&cycle=30`
 
-`source` is `mic` or `demo`. `media=name.mp4` opens a file from the media folder. Any Look setting works too: `gain release speed hue spread bright sym punch flash glow trails lop cycle scale`. So do `palette=lagoon`, `layer=smoke`, `fx=sort,tape` (`sort mosh dither ascii kaleido refract shift tape`) and `frame=9:16`. A normal browser needs one click before it allows sound; an OBS browser source or a kiosk with autoplay allowed does not.
+`source` is `mic` or `demo`. `media=name.mp4` opens a file from the media folder. Any Look setting works too: `gain release speed hue spread bright sym punch flash glow trails lop cycle scale`. So do `palette=lagoon`, `layer=smoke`, `fx=sort,tape` (`sort mosh dither ascii kaleido refract shift tape`) and `frame=9:16`. `text=HELLO`, `trans=4` (-1 for a surprise each time) and `auto=8` (autopilot every 8 bars) work as well. A normal browser needs one click before it allows sound; an OBS browser source or a kiosk with autoplay allowed does not.
 
 ## Shadertoy shaders
 
@@ -113,16 +172,19 @@ Available: `uTime uDt uEnergy uBass uMid uHigh uLevel uBeat uBeats uRes uPrev uH
 
 ![The desktop app showing the Bulb scene](docs/images/desktop-app.jpg)
 
-`native/` builds a standalone app and a VST3 (plus an AU on Mac) that use the same scene files. On Windows it sends Spout. GitHub builds Windows, macOS, Arch and Debian (Intel/AMD and ARM) whenever they change; download them from the run's **Chladni-all** artifact. For a release, run `bin/version 2.5.0`, commit, then push the tag `v2.5.0`: that puts every package on a draft release for you to publish. Builds are unsigned, so Windows and macOS will warn.
+`native/` builds a standalone app and a VST3 (plus an AU on Mac) that use the same scene files. On Windows it sends Spout, and on every system it sends NDI®. GitHub builds Windows, macOS, Arch and Debian (Intel/AMD and ARM) whenever they change; download them from the run's **Chladni-all** artifact. For a release, run `bin/version 2.6.0`, commit, then push the tag `v2.6.0`: that puts every package on a draft release for you to publish. Builds are unsigned, so Windows and macOS will warn.
 
-- Put it on any track or the master. Audio passes through unchanged. It draws and sends Spout only while its window is open.
+- Put it on any track or the master. Audio passes through unchanged. It draws and sends Spout or NDI only while its window is open.
 - Scene, look and four scene sliders are host parameters, so use your DAW's own automation.
 - LPD8 factory-style layouts work directly: notes 36 to 43, with knobs on CC 1 to 8 or 70 to 77. Pads 5 to 8 pick a random scene.
+- **NDI** sends the picture over the network as a source called Chladni, without sound. It uses the NDI runtime if this computer has one; get it from [ndi.video](https://ndi.video/). On Linux, put `libndi.so.6` where the system looks for libraries.
 - Extra scenes go in `Documents/Chladni/scenes`.
-- It takes still images. Video, 3D models and the timeline are in the web app only. There is no Syphon. Palettes, the second scene, effects, glow, trails, sliders that follow the music and the camera are web only too.
+- It takes still images. Video, 3D models and the timeline are in the web app only. There is no Syphon. Palettes, the second scene, effects, glow, trails, sliders that follow the music and the camera are web only too. So are clips, the phone remote, OSC, lights, MilkDrop, Swarm, text, mapping, the autopilot and the transition styles.
 
 ## Licences
 
 Chladni is free software under the [GNU AGPL v3](LICENSE). It includes work by others:
 
-`web/model.js` bundles three.js (MIT); `web/vendor/draco` is Google Draco (Apache 2.0). The plugin uses JUCE under the AGPLv3. Spout is BSD.
+`web/model.js` bundles three.js (MIT); `web/vendor/draco` is Google Draco (Apache 2.0). The plugin uses JUCE under the AGPLv3. Spout is BSD. `web/milkdrop.js` bundles Butterchurn and its preset packs (MIT); the presets are the work of the authors in their names.
+
+NDI® is a registered trademark of Vizrt NDI AB. See [ndi.video](https://ndi.video/). Chladni does not include any NDI software.

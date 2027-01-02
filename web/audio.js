@@ -11,13 +11,13 @@ export class Audio {
       const c = this.ctx = new AudioContext();
       this.an = c.createAnalyser(); this.an.fftSize = 4096; this.an.smoothingTimeConstant = 0;
       this.st = c.createAnalyser(); this.st.fftSize = 2048; this.st.smoothingTimeConstant = .8; this.toy = new Uint8Array(1024); // the 512x2 sound texture Shadertoy shaders expect
-      this.rec = c.createMediaStreamDestination();
+      this.bus = c.createGain(); this.rec = c.createMediaStreamDestination();
       this.fd = new Float32Array(this.an.frequencyBinCount); this.td = new Float32Array(this.an.fftSize);
     }
     this.ctx.resume(); // not awaited: it stays pending until the browser allows sound
   }
   attach(node, audible) {
-    this.stop(); this.node = node; node.connect(this.an); node.connect(this.st); node.connect(this.rec);
+    this.stop(); this.node = node; node.connect(this.an); node.connect(this.st); node.connect(this.bus); node.connect(this.rec);
     if (audible) node.connect(this.ctx.destination);
   }
   stop() {
